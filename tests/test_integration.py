@@ -12,11 +12,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.utils.config import load_config
-from src.utils.types import ContractTimeseries, MarketDataset
 from src.clean.cleaner import DataCleaner
 from src.features.feature_engineering import FeatureEngineer
 from src.microstructure.analysis import MicrostructureAnalyzer
+from src.utils.types import ContractTimeseries, MarketDataset
 
 
 class TestFullPipeline:
@@ -308,20 +307,14 @@ class TestParallelProcessing:
         analyzer_seq = MicrostructureAnalyzer(config, n_jobs=1)
         metrics_seq, df_seq = analyzer_seq.analyze_dataset(featured_dataset)
 
-        # Parallel (if available)
-        try:
-            from joblib import Parallel
-            analyzer_par = MicrostructureAnalyzer(config, n_jobs=2)
-            metrics_par, df_par = analyzer_par.analyze_dataset(featured_dataset)
+        pytest.importorskip("joblib")
+        analyzer_par = MicrostructureAnalyzer(config, n_jobs=2)
+        metrics_par, df_par = analyzer_par.analyze_dataset(featured_dataset)
 
-            # Results should be equivalent
-            assert len(metrics_seq) == len(metrics_par)
-            for m_seq, m_par in zip(metrics_seq, metrics_par):
-                assert m_seq.contract_id == m_par.contract_id
-                np.testing.assert_almost_equal(m_seq.avg_spread, m_par.avg_spread, decimal=10)
-
-        except ImportError:
-            pytest.skip("joblib not available for parallel testing")
+        assert len(metrics_seq) == len(metrics_par)
+        for m_seq, m_par in zip(metrics_seq, metrics_par, strict=True):
+            assert m_seq.contract_id == m_par.contract_id
+            np.testing.assert_almost_equal(m_seq.avg_spread, m_par.avg_spread, decimal=10)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 """
 ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets
 
-Production-ready analytical framework for prediction market microstructure analysis.
-Implements a pipelines-first architecture: ingestion → cleaning →
-normalization → feature extraction → analytics → visualization → export.
+Command-line entry point for the analysis pipeline:
+ingestion → cleaning → feature extraction → microstructure analysis →
+figures → CSV export.
 
 Usage:
     python ELTR.py --event-type sports --save-figures
@@ -24,24 +24,23 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from src.clean.cleaner import CleaningStats, DataCleaner
+from src.features.feature_engineering import FeatureEngineer
+from src.ingest.kalshi_loader import KalshiDataLoader
+from src.microstructure.analysis import MicrostructureAnalyzer
+from src.microstructure.event_alignment import EventTrajectoryAnalyzer
+from src.plots.plotting import PlotManager
+from src.utils.config import ELTRConfig, get_config, load_config
+from src.utils.export import MetricsExporter
+from src.utils.logging import get_logger, setup_logging
+from src.utils.types import Category, MarketDataset
+
 warnings.filterwarnings("ignore")
 
 np.random.seed(42)
 pd.set_option("display.float_format", lambda x: f"{x:.4f}")
 pd.set_option("display.max_columns", None)
 pd.set_option("display.width", None)
-
-from src.utils.config import ELTRConfig, load_config, get_config
-from src.utils.logging import setup_logging, get_logger
-from src.utils.types import MarketDataset, Category
-
-from src.ingest.kalshi_loader import KalshiDataLoader, load_kalshi_data
-from src.clean.cleaner import DataCleaner, clean_market_data, CleaningStats
-from src.features.feature_engineering import FeatureEngineer, engineer_features
-from src.microstructure.analysis import MicrostructureAnalyzer, analyze_microstructure
-from src.microstructure.event_alignment import EventTrajectoryAnalyzer, compute_event_trajectories
-from src.plots.plotting import PlotManager, generate_all_plots
-from src.utils.export import MetricsExporter, export_metrics
 
 
 class PipelineStage:
@@ -137,63 +136,6 @@ class VisualizationStage(PipelineStage):
         return saved_paths
 
 
-class ExportStage(PipelineStage):
-    """Data export stage with extended metrics."""
-
-    def __init__(self, config: ELTRConfig, output_dir: Path | None = None):
-        super().__init__("export", config)
-        self.output_dir = output_dir or Path(config.output.tables_path)
-        self.metrics_exporter = MetricsExporter(config)
-
-    def run(self, data: dict[str, Any]) -> dict[str, Path]:
-        """Export analysis results with extended metrics."""
-        self.logger.info("Starting data export")
-        self.output_dir.mkdir(parents=True, exist_ok=True)
-
-        exported = {}
-
-        # Basic contract summary
-        if "dataset" in data:
-            summary_path = self.output_dir / "contract_summary.csv"
-            data["dataset"].summary().to_csv(summary_path, index=False)
-            exported["contract_summary"] = summary_path
-
-            # Extended metrics export
-            self.logger.info("Exporting extended metrics...")
-            extended_paths = self.metrics_exporter.export_all(
-                data["dataset"],
-                self.output_dir,
-            )
-            exported.update(extended_paths)
-
-        # Microstructure summary
-        if "microstructure_summary" in data:
-            micro_path = self.output_dir / "microstructure_summary.csv"
-            data["microstructure_summary"].to_csv(micro_path, index=False)
-            exported["microstructure_summary"] = micro_path
-
-        # Cleaning stats
-        if "cleaning_stats" in data:
-            stats_records = []
-            for contract_id, stats in data["cleaning_stats"].items():
-                stats_records.append({
-                    "contract_id": contract_id,
-                    "original_rows": stats.original_rows,
-                    "final_rows": stats.final_rows,
-                    "rows_removed": stats.rows_removed,
-                    "removal_pct": stats.removal_pct,
-                    "nulls_imputed": stats.nulls_imputed,
-                    "outliers_winsorized": stats.outliers_winsorized,
-                })
-            if stats_records:
-                stats_path = self.output_dir / "cleaning_stats.csv"
-                pd.DataFrame(stats_records).to_csv(stats_path, index=False)
-                exported["cleaning_stats"] = stats_path
-
-        self.logger.info(f"Exported {len(exported)} files")
-        return exported
-
-
 class EventTrajectoryStage(PipelineStage):
     """Event trajectory analysis stage."""
 
@@ -261,7 +203,6 @@ class BatchedResearchPipeline:
         self.microstructure_stage = MicrostructureStage(self.config)
         self.event_trajectory_stage = EventTrajectoryStage(self.config)
         self.visualization_stage = VisualizationStage(self.config, self.output_dir / "figures")
-        self.export_stage = ExportStage(self.config, self.output_dir / "tables")
 
         self.results: dict[str, Any] = {}
 
@@ -431,7 +372,6 @@ class BatchedResearchPipeline:
         is_first_batch: bool,
     ) -> None:
         """Export batch metrics in append mode."""
-        from src.utils.export import MetricsExporter
 
         exporter = MetricsExporter(self.config)
 
@@ -475,7 +415,6 @@ class BatchedResearchPipeline:
 
     def _finalize_exports(self, tables_dir: Path) -> None:
         """Finalize exports with category summaries and transitions."""
-        from src.utils.export import MetricsExporter
 
         exporter = MetricsExporter(self.config)
         dataset = self.results.get("dataset")
@@ -549,7 +488,7 @@ class BatchedResearchPipeline:
 
         if "microstructure_summary" in self.results:
             micro = self.results["microstructure_summary"]
-            print(f"\nMicrostructure Metrics:")
+            print("\nMicrostructure Metrics:")
             print(f"  - Avg Spread: {micro['avg_spread'].mean():.4f}")
             print(f"  - Avg Volume: {micro['avg_volume'].mean():.2f}")
             if "surge_count" in micro.columns:
@@ -557,175 +496,7 @@ class BatchedResearchPipeline:
 
         if "event_trajectories" in self.results:
             traj = self.results["event_trajectories"]
-            print(f"\nEvent Trajectories:")
-            print(f"  - Metrics Analyzed: {len(traj.get('trajectories', {}))}")
-            print(f"  - Signature Curves: {len(traj.get('signatures', {}))}")
-
-        if "figures" in self.results:
-            print(f"\nFigures Generated: {len(self.results['figures'])}")
-
-        if "exports" in self.results:
-            print(f"\nTables Exported: {len(self.results['exports'])}")
-            for name, path in self.results["exports"].items():
-                print(f"  - {name}: {path}")
-
-        print("\n" + "=" * 60 + "\n")
-
-
-class ResearchPipeline:
-    """
-    Main research pipeline orchestrator.
-
-    Coordinates all pipeline stages in sequence:
-    ingestion → cleaning → features → microstructure → visualization → export
-    """
-
-    def __init__(
-        self,
-        config: ELTRConfig | None = None,
-        categories: list[Category] | None = None,
-        output_dir: Path | None = None,
-    ):
-        """
-        Initialize research pipeline.
-
-        Parameters
-        ----------
-        config : ELTRConfig | None
-            Platform configuration.
-        categories : list[Category] | None
-            Categories to analyze.
-        output_dir : Path | None
-            Output directory for results.
-        """
-        self.config = config or get_config()
-        self.categories = categories
-        self.output_dir = output_dir or Path(self.config.output.base_path)
-        self.logger = get_logger("pipeline")
-
-        self.stages = {
-            "ingestion": IngestionStage(self.config, categories),
-            "cleaning": CleaningStage(self.config),
-            "features": FeatureStage(self.config),
-            "microstructure": MicrostructureStage(self.config),
-            "event_trajectories": EventTrajectoryStage(self.config),
-            "visualization": VisualizationStage(self.config, self.output_dir / "figures"),
-            "export": ExportStage(self.config, self.output_dir / "tables"),
-        }
-
-        self.results: dict[str, Any] = {}
-
-    def run(
-        self,
-        stages: list[str] | None = None,
-        save_figures: bool = True,
-        export_tables: bool = True,
-    ) -> dict[str, Any]:
-        """
-        Execute the research pipeline.
-
-        Parameters
-        ----------
-        stages : list[str] | None
-            Stages to run. Runs all if None.
-        save_figures : bool
-            Generate and save figures.
-        export_tables : bool
-            Export summary tables.
-
-        Returns
-        -------
-        dict[str, Any]
-            Pipeline results.
-        """
-        self.logger.info("=" * 60)
-        self.logger.info("KALSHI PREDICTION MARKET RESEARCH PIPELINE")
-        self.logger.info("=" * 60)
-
-        start_time = datetime.now()
-
-        if stages is None:
-            stages = ["ingestion", "cleaning", "features", "microstructure", "event_trajectories"]
-            if save_figures:
-                stages.append("visualization")
-            if export_tables:
-                stages.append("export")
-
-        data = None
-
-        for stage_name in stages:
-            if stage_name not in self.stages:
-                self.logger.warning(f"Unknown stage: {stage_name}")
-                continue
-
-            stage = self.stages[stage_name]
-            self.logger.info(f"[{stage_name.upper()}] Starting...")
-
-            if stage_name == "ingestion":
-                data = stage.run()
-                self.results["dataset"] = data
-
-            elif stage_name == "cleaning":
-                data, cleaning_stats = stage.run(data)
-                self.results["dataset"] = data
-                self.results["cleaning_stats"] = cleaning_stats
-
-            elif stage_name == "features":
-                data = stage.run(data)
-                self.results["dataset"] = data
-
-            elif stage_name == "microstructure":
-                data, micro_summary = stage.run(data)
-                self.results["microstructure_summary"] = micro_summary
-
-            elif stage_name == "event_trajectories":
-                trajectory_results = stage.run(data)
-                self.results["event_trajectories"] = trajectory_results
-
-            elif stage_name == "visualization":
-                figure_paths = stage.run(data)
-                self.results["figures"] = figure_paths
-
-            elif stage_name == "export":
-                export_paths = stage.run(self.results)
-                self.results["exports"] = export_paths
-
-            self.logger.info(f"[{stage_name.upper()}] Complete")
-
-        elapsed = datetime.now() - start_time
-        self.logger.info("=" * 60)
-        self.logger.info(f"Pipeline completed in {elapsed.total_seconds():.2f}s")
-        self.logger.info("=" * 60)
-
-        self._print_summary()
-
-        return self.results
-
-    def _print_summary(self) -> None:
-        """Print pipeline execution summary."""
-        print("\n" + "=" * 60)
-        print("PIPELINE SUMMARY")
-        print("=" * 60 + "\n")
-
-        if "dataset" in self.results:
-            dataset = self.results["dataset"]
-            print(f"Contracts Processed: {len(dataset)}")
-            print(f"Categories: {', '.join(dataset.categories)}")
-
-            for category in dataset.categories:
-                cat_count = len(dataset.filter_by_category(category))
-                print(f"  - {category}: {cat_count} contracts")
-
-        if "microstructure_summary" in self.results:
-            micro = self.results["microstructure_summary"]
-            print(f"\nMicrostructure Metrics:")
-            print(f"  - Avg Spread: {micro['avg_spread'].mean():.4f}")
-            print(f"  - Avg Volume: {micro['avg_volume'].mean():.2f}")
-            print(f"  - Total Surge Events: {micro['surge_count'].sum():.0f}")
-
-        if "event_trajectories" in self.results:
-            traj = self.results["event_trajectories"]
-            print(f"\nEvent Trajectories:")
+            print("\nEvent Trajectories:")
             print(f"  - Metrics Analyzed: {len(traj.get('trajectories', {}))}")
             print(f"  - Signature Curves: {len(traj.get('signatures', {}))}")
 
@@ -828,7 +599,7 @@ Examples:
         "--max-contracts",
         type=int,
         default=None,
-        help="Maximum number of contracts to process (for testing/memory limits)",
+        help="Maximum number of contracts to process",
     )
 
     parser.add_argument(

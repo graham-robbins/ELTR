@@ -1,8 +1,5 @@
 """
-Data cleaning module for ELTR platform.
-
-Provides comprehensive data cleaning, validation, and imputation
-strategies for prediction market timeseries data.
+Data cleaning, validation and imputation for prediction market timeseries.
 """
 
 from __future__ import annotations
@@ -10,11 +7,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Callable
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
 from src.utils.config import ELTRConfig, get_config
 from src.utils.logging import get_logger
@@ -267,7 +262,6 @@ class Winsorizer:
             if col not in df.columns:
                 continue
 
-            original = df[col].copy()
             df[col], n_modified = self._winsorize_column(df[col])
             total_modified += n_modified
 
@@ -458,7 +452,6 @@ class DataCleaner:
     def _impute_missing(self, df: pd.DataFrame) -> pd.DataFrame:
         """Impute missing values."""
         price_cols = [c for c in df.columns if "price" in c.lower()]
-        bid_ask_cols = [c for c in df.columns if "bid" in c.lower() or "ask" in c.lower()]
 
         df = self.imputer.impute(df, columns=price_cols)
         df = self.imputer.impute_bid_ask(df)

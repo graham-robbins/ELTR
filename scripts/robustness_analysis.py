@@ -1,5 +1,5 @@
 """
-Robustness Analysis for Section 5.1
+Robustness analysis for Section 3.6
 
 Runs regime classification under multiple threshold specifications
 to verify that findings are not artifacts of particular parameter choices.
@@ -11,16 +11,16 @@ from pathlib import Path
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-import pandas as pd
-import numpy as np
 from collections import defaultdict
-from typing import Dict, List, Tuple
+
+import numpy as np
+import pandas as pd
 
 # Import from existing codebase
 from src.microstructure.regimes import MicrostructureState
 
 
-def load_all_contracts(data_dir: Path, min_observations: int = 100) -> List[Tuple[str, str, pd.DataFrame]]:
+def load_all_contracts(data_dir: Path, min_observations: int = 100) -> list[tuple[str, str, pd.DataFrame]]:
     """Load all contracts from CSV files."""
     contracts = []
     csv_dir = data_dir / "kalshi" / "kalshi_data_pull_v2" / "csv_output"
@@ -42,7 +42,7 @@ def load_all_contracts(data_dir: Path, min_observations: int = 100) -> List[Tupl
                 df = prepare_features(df)
                 if df is not None and len(df) >= min_observations:
                     contracts.append((csv_file.stem, category, df))
-            except Exception as e:
+            except Exception:
                 continue
 
     return contracts
@@ -106,7 +106,7 @@ def classify_regimes(
     Classify microstructure state for each observation.
     Simplified version of compute_microstructure_regime for this analysis.
     """
-    states = pd.Series(MicrostructureState.NORMAL.value, index=df.index)
+    states = pd.Series(MicrostructureState.BASELINE.value, index=df.index)
 
     # Compute rolling metrics
     raw_rolling_volatility = None
@@ -144,7 +144,7 @@ def classify_regimes(
             0,
         )
         active_volume_mask = vol_zscore > active_volume_zscore
-        active_info_mask = active_volume_mask & (states == MicrostructureState.NORMAL.value)
+        active_info_mask = active_volume_mask & (states == MicrostructureState.BASELINE.value)
         states[active_info_mask] = MicrostructureState.ACTIVE_INFORMATION.value
 
     # Resolution drift
@@ -174,7 +174,7 @@ def classify_regimes(
     # Thin market
     if "spread_pct" in df.columns:
         thin_mask = df["spread_pct"] > thin_spread_threshold
-        thin_mask = thin_mask & (states == MicrostructureState.NORMAL.value)
+        thin_mask = thin_mask & (states == MicrostructureState.BASELINE.value)
         states[thin_mask] = MicrostructureState.THIN.value
 
     # Frozen market (highest priority - applied last)
@@ -193,7 +193,7 @@ def classify_regimes(
     return states
 
 
-def compute_regime_proportions(states: pd.Series) -> Dict[str, float]:
+def compute_regime_proportions(states: pd.Series) -> dict[str, float]:
     """Compute proportion of time in each regime."""
     counts = states.value_counts()
     total = len(states)
@@ -201,7 +201,7 @@ def compute_regime_proportions(states: pd.Series) -> Dict[str, float]:
     state_names = {
         MicrostructureState.FROZEN.value: "Frozen",
         MicrostructureState.THIN.value: "Thin",
-        MicrostructureState.NORMAL.value: "Normal",
+        MicrostructureState.BASELINE.value: "Baseline",
         MicrostructureState.ACTIVE_INFORMATION.value: "Active Info",
         MicrostructureState.VOLATILITY_BURST.value: "Vol Burst",
         MicrostructureState.RESOLUTION_DRIFT.value: "Res Drift",
@@ -214,12 +214,12 @@ def compute_regime_proportions(states: pd.Series) -> Dict[str, float]:
     return props
 
 
-def run_robustness_analysis(contracts: List[Tuple[str, str, pd.DataFrame]]) -> pd.DataFrame:
+def run_robustness_analysis(contracts: list[tuple[str, str, pd.DataFrame]]) -> pd.DataFrame:
     """Run regime classification under multiple specifications."""
 
     # Define specifications to test
     specifications = {
-        "Baseline": {
+        "Default": {
             "frozen_volume_threshold": 0.10,
             "thin_spread_threshold": 0.15,
             "active_volume_zscore": 1.5,
@@ -244,25 +244,25 @@ def run_robustness_analysis(contracts: List[Tuple[str, str, pd.DataFrame]]) -> p
         "W = 30 (+50%)": {"rolling_window": 30},
     }
 
-    baseline = specifications["Baseline"]
+    default = specifications["Default"]
     results = []
 
     for spec_name, spec_changes in specifications.items():
         print(f"Running specification: {spec_name}")
 
-        # Merge with baseline
-        params = baseline.copy()
-        if spec_name != "Baseline":
+        # Merge with the default specification
+        params = default.copy()
+        if spec_name != "Default":
             params.update(spec_changes)
 
         # Accumulate all observations across contracts
         all_states = []
 
-        for contract_id, category, df in contracts:
+        for _contract_id, _category, df in contracts:
             try:
                 states = classify_regimes(df, **params)
                 all_states.append(states)
-            except Exception as e:
+            except Exception:
                 continue
 
         if all_states:
@@ -278,14 +278,14 @@ def run_robustness_analysis(contracts: List[Tuple[str, str, pd.DataFrame]]) -> p
     df_results = pd.DataFrame(results)
 
     # Reorder columns
-    col_order = ["Specification", "Frozen", "Thin", "Normal", "Active Info", "Vol Burst", "Res Drift", "N_obs"]
+    col_order = ["Specification", "Frozen", "Thin", "Baseline", "Active Info", "Vol Burst", "Res Drift", "N_obs"]
     df_results = df_results[[c for c in col_order if c in df_results.columns]]
 
     return df_results
 
 
 def run_bootstrap_analysis(
-    contracts: List[Tuple[str, str, pd.DataFrame]],
+    contracts: list[tuple[str, str, pd.DataFrame]],
     n_bootstrap: int = 100
 ) -> pd.DataFrame:
     """Bootstrap confidence intervals by resampling contracts."""
@@ -314,11 +314,11 @@ def run_bootstrap_analysis(
 
         # Classify all observations
         all_states = []
-        for contract_id, category, df in sampled_contracts:
+        for _contract_id, _category, df in sampled_contracts:
             try:
                 states = classify_regimes(df, **baseline_params)
                 all_states.append(states)
-            except:
+            except Exception:
                 continue
 
         if all_states:
@@ -407,7 +407,7 @@ def generate_latex_table(df: pd.DataFrame) -> str:
 \label{tab:robustness}
 \begin{tabular}{lcccccc}
 \toprule
-Specification & Frozen & Thin & Normal & Active Info & Vol Burst & Res Drift \\
+Specification & Frozen & Thin & Baseline & Active Info & Vol Burst & Res Drift \\
 \midrule
 """
 
@@ -415,12 +415,12 @@ Specification & Frozen & Thin & Normal & Active Info & Vol Burst & Res Drift \\
         spec = row["Specification"]
         frozen = row.get("Frozen", 0)
         thin = row.get("Thin", 0)
-        normal = row.get("Normal", 0)
+        baseline = row.get("Baseline", 0)
         active = row.get("Active Info", 0)
         burst = row.get("Vol Burst", 0)
         drift = row.get("Res Drift", 0)
 
-        latex += f"{spec} & {frozen:.1f}\\% & {thin:.1f}\\% & {normal:.1f}\\% & {active:.1f}\\% & {burst:.1f}\\% & {drift:.1f}\\% \\\\\n"
+        latex += f"{spec} & {frozen:.1f}\\% & {thin:.1f}\\% & {baseline:.1f}\\% & {active:.1f}\\% & {burst:.1f}\\% & {drift:.1f}\\% \\\\\n"
 
     latex += r"""\bottomrule
 \end{tabular}

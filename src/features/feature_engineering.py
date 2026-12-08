@@ -1,35 +1,35 @@
 """
-Feature engineering module for ELTR platform.
-
-Provides comprehensive feature extraction for prediction market
-timeseries including returns, volatility, liquidity, spread metrics,
-regime classification, and contract lifecycle normalization.
+Feature extraction for prediction market timeseries: returns,
+volatility, liquidity, spread, depth, lifecycle position and
+microstructure state.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Callable
 
 import numpy as np
 import pandas as pd
 
-from src.utils.config import ELTRConfig, get_config
-from src.utils.logging import get_logger
-from src.utils.types import (
-    ContractTimeseries,
-    DataFrequency,
-    EventRegime,
-    MarketDataset,
-)
-from src.utils.time_binning import (
-    compute_lifecycle_features as _compute_lifecycle_features,
-    resample_to_1min,
+from src.microstructure.regimes import (
+    MicrostructureState,
 )
 from src.microstructure.regimes import (
     compute_microstructure_regime as _compute_microstructure_regime,
-    MicrostructureState,
+)
+from src.utils.config import ELTRConfig, get_config
+from src.utils.logging import get_logger
+from src.utils.time_binning import (
+    compute_lifecycle_features as _compute_lifecycle_features,
+)
+from src.utils.time_binning import (
+    resample_to_1min,
+)
+from src.utils.types import (
+    ContractTimeseries,
+    EventRegime,
+    MarketDataset,
 )
 
 logger = get_logger("features")
@@ -465,7 +465,7 @@ class RegimeFeatures(FeatureExtractor):
         df = df.copy()
 
         df["hour_of_day"] = df.index.hour
-        df["day_of_week"] = df.index.dayofweek
+        df["day_of_week"] = df.index.day_of_week
         df["is_weekend"] = df["day_of_week"].isin([5, 6]).astype(int)
 
         df["is_market_hours"] = self._is_market_hours(df.index)
@@ -531,8 +531,7 @@ class LifecycleFeatures(FeatureExtractor):
     """
     Extracts contract lifecycle normalization features.
 
-    Delegates to compute_lifecycle_features() in time_binning.py
-    which is the SINGLE SOURCE OF TRUTH for lifecycle computation.
+    Delegates to compute_lifecycle_features() in time_binning.py.
     """
 
     def __init__(
@@ -593,11 +592,10 @@ class MicrostructureRegimeFeatures(FeatureExtractor):
     """
     Classifies microstructure state at each observation (Section 3.2).
 
-    Delegates to compute_microstructure_regime() in regimes.py
-    which is the SINGLE SOURCE OF TRUTH for microstructure state classification.
+    Delegates to compute_microstructure_regime() in regimes.py.
 
     Priority ordering per Section 3.3, Eq. 14:
-        FROZEN > VOLATILITY_BURST > RESOLUTION_DRIFT > ACTIVE_INFORMATION > THIN > NORMAL
+        FROZEN > VOLATILITY_BURST > RESOLUTION_DRIFT > ACTIVE_INFORMATION > THIN > BASELINE
     """
 
     def __init__(
@@ -662,10 +660,7 @@ class MicrostructureRegimeFeatures(FeatureExtractor):
 
 class FeatureEngineer:
     """
-    Main feature engineering orchestrator.
-
-    Coordinates all feature extractors and produces
-    comprehensive feature sets.
+    Runs the configured feature extractors on each contract.
     """
 
     def __init__(self, config: ELTRConfig | None = None):
@@ -731,7 +726,7 @@ class FeatureEngineer:
         Engineer features for single contract.
 
         Resamples to 1-minute intervals before computing rolling metrics
-        to prevent false volatility bursts from irregular sampling (Section 3).
+        to prevent false volatility bursts from irregular sampling.
 
         Parameters
         ----------
@@ -745,7 +740,7 @@ class FeatureEngineer:
         """
         df = contract.data.copy()
 
-        # Resample to 1-minute intervals before computing rolling metrics (Section 3)
+        # Resample to 1-minute intervals before computing rolling metrics
         # This prevents false volatility bursts from irregular sampling
         try:
             df = resample_to_1min(df)
@@ -798,10 +793,6 @@ class FeatureEngineer:
         logger.info("Feature engineering complete")
         return featured_dataset
 
-    def add_extractor(self, extractor: FeatureExtractor) -> None:
-        """Add custom feature extractor."""
-        self.extractors.append(extractor)
-
     def get_feature_names(self) -> list[str]:
         """Get list of all feature names produced."""
         dummy_df = pd.DataFrame({
@@ -825,7 +816,7 @@ class FeatureEngineer:
             dummy_df = extractor.extract(dummy_df)
 
         new_cols = set(dummy_df.columns) - original_cols
-        return sorted(list(new_cols))
+        return sorted(new_cols)
 
 
 def engineer_features(

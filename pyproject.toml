@@ -3,9 +3,9 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "irp"
-version = "0.1.0"
-description = "Integrated Research Platform for Kalshi prediction market microstructure analysis"
+name = "eltr"
+version = "1.0.0"
+description = "Episodic Liquidity and Trading Regimes in Prediction Markets: analysis code"
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
@@ -42,12 +42,8 @@ parallel = [
     "joblib>=1.3.0",
 ]
 all = [
-    "irp[dev,parallel]",
+    "eltr[dev,parallel]",
 ]
-
-# CLI entry point commented out until CLI module is implemented
-# [project.scripts]
-# irp = "src.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -90,6 +86,8 @@ ignore_missing_imports = true
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+[tool.ruff.lint]
 select = [
     "E",   # pycodestyle errors
     "W",   # pycodestyle warnings

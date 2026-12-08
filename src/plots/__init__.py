@@ -9,41 +9,30 @@ Research plot types include:
 - Volatility Burst Maps
 - Regime Occupancy Diagrams
 - Category Fingerprints
-- Event-Aligned Trajectories
 """
 
 from src.plots.plotting import (
-    PlotManager,
     BasePlotter,
-    TimeSeriesPlotter,
-    HeatmapPlotter,
-    CategoryPlotter,
-    TrajectoryPlotter,
-    SpreadEvolutionPlotter,
-    DepthPlotter,
-    SpreadTighteningPlotter,
-    LiquidityTrajectoryPlotter,
-    VolatilityBurstPlotter,
-    RegimeOccupancyPlotter,
     CategoryFingerprintPlotter,
-    EventTrajectoryPlotter,
+    CategoryPlotter,
+    HeatmapPlotter,
+    LiquidityTrajectoryPlotter,
+    PlotManager,
+    RegimeOccupancyPlotter,
+    SpreadTighteningPlotter,
+    VolatilityBurstPlotter,
     generate_all_plots,
 )
 
 __all__ = [
     "PlotManager",
     "BasePlotter",
-    "TimeSeriesPlotter",
     "HeatmapPlotter",
     "CategoryPlotter",
-    "TrajectoryPlotter",
-    "SpreadEvolutionPlotter",
-    "DepthPlotter",
     "SpreadTighteningPlotter",
     "LiquidityTrajectoryPlotter",
     "VolatilityBurstPlotter",
     "RegimeOccupancyPlotter",
     "CategoryFingerprintPlotter",
-    "EventTrajectoryPlotter",
     "generate_all_plots",
 ]

@@ -7,10 +7,10 @@ This script creates the 3-panel figure showing:
 - Panel C: Volatility (p75) vs lifecycle position (log scale)
 """
 
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
 from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
 
 
 def generate_lifecycle_figure(

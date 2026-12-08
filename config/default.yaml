@@ -1,5 +1,5 @@
 # ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets
-# Production configuration for ELTR analysis system
+# Default configuration for the analysis pipeline
 
 # Data paths
 data:
@@ -44,13 +44,9 @@ features:
     min_periods: 3
     annualization_factor: 525600  # Minutes in a year
   liquidity:
-    depth_levels: [1, 5, 10]
     volume_ma_window: 20
   spread:
     basis_points: true
-  lifecycle:
-    compute_tsl: true  # Time since listing
-    compute_tts: true  # Time to settlement
 
 # Normalization settings for cross-contract analysis
 normalization:
@@ -65,15 +61,12 @@ normalization:
 time_binning:
   mode: "lifecycle"  # lifecycle, tts_hours, event_aligned
   n_bins: 50
-  lifecycle_bins: 100
   event_window_hours_pre: 24
   event_window_hours_post: 4
 
 # Microstructure analysis
 microstructure:
   event_alignment:
-    pre_event_minutes: 60
-    post_event_minutes: 30
     interpolation_grid_minutes: 1
     grid_hours_pre: 24
     grid_hours_post: 4
@@ -88,13 +81,12 @@ microstructure:
     frozen_volume_threshold: 0.1
     thin_spread_threshold: 0.15
     active_volume_zscore: 1.5
-    burst_volatility_zscore: 2.0  # Legacy (unused)
-    burst_volatility_k: 2.5  # Section 4: multiplier for volatility burst detection
-    burst_volume_multiplier: 1.5  # Section 4: multiplier for volume condition
-    resolution_lifecycle_threshold: 0.90  # Section 4: changed from 0.95 to 0.90
-    resolution_spread_threshold: 0.05  # Section 4: spread threshold for resolution drift
-    resolution_volume_quantile: 0.25  # Section 4: volume quantile threshold
-    resolution_volatility_quantile: 0.25  # Section 4: volatility quantile threshold
+    burst_volatility_k: 2.5  # κ, volatility multiplier for Volatility Burst
+    burst_volume_multiplier: 1.5  # λ, volume multiplier for Volatility Burst
+    resolution_lifecycle_threshold: 0.90  # ℓ*, lifecycle threshold for Resolution Drift
+    resolution_spread_threshold: 0.05  # spread percentile for Resolution Drift
+    resolution_volume_quantile: 0.25  # volume quantile for Resolution Drift
+    resolution_volatility_quantile: 0.25  # volatility quantile for Resolution Drift
 
 # Plotting configuration
 plots:
@@ -114,14 +106,6 @@ plots:
   save_format: "png"
   transparent: false
 
-# Statistical parameters
-statistics:
-  confidence_level: 0.95
-  bootstrap_resamples: 1000
-  correlation:
-    min_overlap: 20
-    method: "pearson"
-
 # Timezone settings
 timezone:
   input: "UTC"
@@ -131,11 +115,8 @@ timezone:
 logging:
   level: "INFO"
   format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-  file: "logs/irp.log"
+  file: "logs/eltr.log"
 
 # Pipeline settings
 pipeline:
   parallel_workers: 4
-  chunk_size: 100
-  cache_enabled: true
-  cache_dir: ".cache"

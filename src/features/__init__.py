@@ -5,14 +5,14 @@ Provides feature extraction for prediction market timeseries.
 """
 
 from src.features.feature_engineering import (
+    DepthFeatures,
     FeatureEngineer,
     FeatureExtractor,
-    ReturnFeatures,
-    VolatilityFeatures,
     LiquidityFeatures,
-    SpreadFeatures,
-    DepthFeatures,
     RegimeFeatures,
+    ReturnFeatures,
+    SpreadFeatures,
+    VolatilityFeatures,
     engineer_features,
 )
 

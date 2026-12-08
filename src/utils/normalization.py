@@ -7,26 +7,13 @@ standardizing metrics across contracts with different scales.
 
 from __future__ import annotations
 
-from enum import Enum, auto
-from typing import Literal
-
 import numpy as np
 import pandas as pd
-from scipy import stats
 
 from src.utils.config import ELTRConfig, get_config
 from src.utils.logging import get_logger
 
 logger = get_logger("normalization")
-
-
-class NormMethod(Enum):
-    """Available normalization methods."""
-    ZSCORE = auto()
-    PERCENTILE = auto()
-    MINMAX = auto()
-    ROBUST = auto()
-    NONE = auto()
 
 
 def zscore_normalize(
@@ -338,134 +325,3 @@ def normalize_cross_contract(
         result[contract_id] = df
 
     return result
-
-
-class Normalizer:
-    """
-    Stateful normalizer for consistent cross-dataset normalization.
-
-    Fits on training data and transforms new data using same parameters.
-    """
-
-    def __init__(self, method: str = "zscore"):
-        """
-        Initialize normalizer.
-
-        Parameters
-        ----------
-        method : str
-            Normalization method.
-        """
-        self.method = method
-        self.params: dict[str, dict] = {}
-        self._fitted = False
-
-    def fit(self, df: pd.DataFrame, columns: list[str] | None = None) -> "Normalizer":
-        """
-        Fit normalizer on data.
-
-        Parameters
-        ----------
-        df : pd.DataFrame
-            Training data.
-        columns : list[str] | None
-            Columns to fit. All numeric if None.
-
-        Returns
-        -------
-        Normalizer
-            Self for chaining.
-        """
-        if columns is None:
-            columns = df.select_dtypes(include=[np.number]).columns.tolist()
-
-        for col in columns:
-            if col not in df.columns:
-                continue
-
-            series = df[col].dropna()
-
-            if self.method == "zscore":
-                self.params[col] = {
-                    "mean": series.mean(),
-                    "std": series.std(),
-                }
-            elif self.method == "minmax":
-                self.params[col] = {
-                    "min": series.min(),
-                    "max": series.max(),
-                }
-            elif self.method == "robust":
-                self.params[col] = {
-                    "median": series.median(),
-                    "q25": series.quantile(0.25),
-                    "q75": series.quantile(0.75),
-                }
-
-        self._fitted = True
-        return self
-
-    def transform(
-        self, df: pd.DataFrame, columns: list[str] | None = None, suffix: str = "_norm"
-    ) -> pd.DataFrame:
-        """
-        Transform data using fitted parameters.
-
-        Parameters
-        ----------
-        df : pd.DataFrame
-            Data to transform.
-        columns : list[str] | None
-            Columns to transform.
-        suffix : str
-            Suffix for normalized columns.
-
-        Returns
-        -------
-        pd.DataFrame
-            Transformed data.
-        """
-        if not self._fitted:
-            raise RuntimeError("Normalizer must be fitted before transform")
-
-        df = df.copy()
-
-        if columns is None:
-            columns = list(self.params.keys())
-
-        for col in columns:
-            if col not in df.columns or col not in self.params:
-                continue
-
-            params = self.params[col]
-            norm_col = f"{col}{suffix}"
-
-            if self.method == "zscore":
-                std = params["std"]
-                if std == 0 or pd.isna(std):
-                    df[norm_col] = 0.0
-                else:
-                    df[norm_col] = (df[col] - params["mean"]) / std
-
-            elif self.method == "minmax":
-                range_val = params["max"] - params["min"]
-                if range_val == 0:
-                    df[norm_col] = 0.5
-                else:
-                    df[norm_col] = (df[col] - params["min"]) / range_val
-
-            elif self.method == "robust":
-                iqr = params["q75"] - params["q25"]
-                if iqr == 0:
-                    df[norm_col] = 0.0
-                else:
-                    df[norm_col] = (df[col] - params["median"]) / iqr
-
-        return df
-
-    def fit_transform(
-        self, df: pd.DataFrame, columns: list[str] | None = None, suffix: str = "_norm"
-    ) -> pd.DataFrame:
-        """Fit and transform in one step."""
-        self.fit(df, columns)
-        return self.transform(df, columns, suffix)

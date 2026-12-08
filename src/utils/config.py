@@ -7,7 +7,6 @@ following production engineering standards.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,10 +50,6 @@ class OutputConfig:
     @property
     def tables_path(self) -> Path:
         return Path(self.base_path) / self.tables
-
-    @property
-    def reports_path(self) -> Path:
-        return Path(self.base_path) / self.reports
 
 
 @dataclass
@@ -124,7 +119,6 @@ class VolatilityConfig:
 @dataclass
 class LiquidityConfig:
     """Liquidity metric parameters."""
-    depth_levels: list[int] = field(default_factory=lambda: [1, 5, 10])
     volume_ma_window: int = 20
 
 
@@ -135,20 +129,12 @@ class SpreadConfig:
 
 
 @dataclass
-class LifecycleConfig:
-    """Lifecycle feature parameters."""
-    compute_tsl: bool = True
-    compute_tts: bool = True
-
-
-@dataclass
 class FeatureConfig:
     """Feature engineering configuration."""
     rolling_windows: RollingWindowConfig = field(default_factory=RollingWindowConfig)
     volatility: VolatilityConfig = field(default_factory=VolatilityConfig)
     liquidity: LiquidityConfig = field(default_factory=LiquidityConfig)
     spread: SpreadConfig = field(default_factory=SpreadConfig)
-    lifecycle: LifecycleConfig = field(default_factory=LifecycleConfig)
 
 
 @dataclass
@@ -167,7 +153,6 @@ class TimeBinningConfig:
     """Time binning configuration for cross-contract plots."""
     mode: str = "lifecycle"
     n_bins: int = 50
-    lifecycle_bins: int = 100
     event_window_hours_pre: int = 24
     event_window_hours_post: int = 4
 
@@ -182,8 +167,6 @@ class TimeBinningConfig:
         object.__setattr__(self, 'mode', normalized_mode)
         if self.n_bins <= 0:
             raise ValueError(f"n_bins must be positive, got {self.n_bins}")
-        if self.lifecycle_bins <= 0:
-            raise ValueError(f"lifecycle_bins must be positive, got {self.lifecycle_bins}")
         if self.event_window_hours_pre <= 0:
             raise ValueError(f"event_window_hours_pre must be positive, got {self.event_window_hours_pre}")
         if self.event_window_hours_post <= 0:
@@ -193,18 +176,12 @@ class TimeBinningConfig:
 @dataclass
 class EventAlignmentConfig:
     """Event alignment parameters."""
-    pre_event_minutes: int = 60
-    post_event_minutes: int = 30
     interpolation_grid_minutes: int = 1
     grid_hours_pre: int = 24
     grid_hours_post: int = 4
 
     def __post_init__(self):
         """Validate alignment parameters."""
-        if self.pre_event_minutes <= 0:
-            raise ValueError(f"pre_event_minutes must be positive, got {self.pre_event_minutes}")
-        if self.post_event_minutes <= 0:
-            raise ValueError(f"post_event_minutes must be positive, got {self.post_event_minutes}")
         if self.interpolation_grid_minutes <= 0:
             raise ValueError(f"interpolation_grid_minutes must be positive, got {self.interpolation_grid_minutes}")
 
@@ -239,7 +216,6 @@ class RegimeClassificationConfig:
     frozen_volume_threshold: float = 0.1
     thin_spread_threshold: float = 0.15
     active_volume_zscore: float = 1.5
-    burst_volatility_zscore: float = 2.0  # Legacy (unused)
     burst_volatility_k: float = 2.5  # Section 3.2, Eq. 12: κ multiplier for volatility burst
     burst_volume_multiplier: float = 1.5  # Section 3.2, Eq. 12: λ multiplier for volume condition
     resolution_lifecycle_threshold: float = 0.90  # Section 3.2, Eq. 13: ℓ* threshold
@@ -284,21 +260,6 @@ class PlotConfig:
 
 
 @dataclass
-class CorrelationConfig:
-    """Correlation analysis parameters."""
-    min_overlap: int = 20
-    method: str = "pearson"
-
-
-@dataclass
-class StatisticsConfig:
-    """Statistical analysis configuration."""
-    confidence_level: float = 0.95
-    bootstrap_resamples: int = 1000
-    correlation: CorrelationConfig = field(default_factory=CorrelationConfig)
-
-
-@dataclass
 class TimezoneConfig:
     """Timezone configuration."""
     input: str = "UTC"
@@ -317,17 +278,12 @@ class LoggingConfig:
 class PipelineConfig:
     """Pipeline execution configuration."""
     parallel_workers: int = 4
-    chunk_size: int = 100
-    cache_enabled: bool = True
-    cache_dir: str = ".cache"
 
 
 @dataclass
 class ELTRConfig:
     """
-    Master configuration container for ELTR platform.
-
-    Aggregates all sub-configurations into a single access point.
+    Top-level configuration; one field per section of config/default.yaml.
     """
     data: DataConfig = field(default_factory=DataConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
@@ -340,7 +296,6 @@ class ELTRConfig:
     time_binning: TimeBinningConfig = field(default_factory=TimeBinningConfig)
     microstructure: MicrostructureConfig = field(default_factory=MicrostructureConfig)
     plots: PlotConfig = field(default_factory=PlotConfig)
-    statistics: StatisticsConfig = field(default_factory=StatisticsConfig)
     timezone: TimezoneConfig = field(default_factory=TimezoneConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
@@ -424,7 +379,6 @@ def load_config(config_path: str | Path | None = None) -> ELTRConfig:
             volatility=VolatilityConfig(**feat.get("volatility", {})),
             liquidity=LiquidityConfig(**feat.get("liquidity", {})),
             spread=SpreadConfig(**feat.get("spread", {})),
-            lifecycle=LifecycleConfig(**feat.get("lifecycle", {})),
         )
 
     if "normalization" in raw_config:
@@ -451,14 +405,6 @@ def load_config(config_path: str | Path | None = None) -> ELTRConfig:
             heatmap=tuple(figsize_data.get("heatmap", [16, 12])),
         )
         config.plots = PlotConfig(figsize=figsize, **plot_data)
-
-    if "statistics" in raw_config:
-        stats = raw_config["statistics"]
-        corr = stats.pop("correlation", {})
-        config.statistics = StatisticsConfig(
-            correlation=CorrelationConfig(**corr),
-            **stats,
-        )
 
     if "timezone" in raw_config:
         config.timezone = TimezoneConfig(**raw_config["timezone"])

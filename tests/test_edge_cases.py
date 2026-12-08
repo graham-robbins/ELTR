@@ -11,21 +11,20 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.utils.config import load_config, CleaningConfig, RollingWindowConfig
-from src.utils.types import ContractTimeseries, MarketDataset
-from src.clean.cleaner import DataCleaner, Imputer, Winsorizer, PriceValidator
+from src.clean.cleaner import DataCleaner, Imputer, PriceValidator, Winsorizer
 from src.features.feature_engineering import (
-    ReturnFeatures,
-    VolatilityFeatures,
-    LiquidityFeatures,
-    SpreadFeatures,
     LifecycleFeatures,
-    MicrostructureRegimeFeatures,
+    LiquidityFeatures,
     MicrostructureState,
+    ReturnFeatures,
+    SpreadFeatures,
+    VolatilityFeatures,
 )
-from src.utils.time_binning import compute_lifecycle_features
-from src.microstructure.regimes import compute_microstructure_regime
 from src.ingest.kalshi_loader import sanitize_contract_id, sanitize_filename
+from src.microstructure.regimes import compute_microstructure_regime
+from src.utils.config import CleaningConfig, RollingWindowConfig
+from src.utils.time_binning import compute_lifecycle_features
+from src.utils.types import ContractTimeseries, MarketDataset
 
 
 class TestSecurityEdgeCases:
@@ -287,7 +286,7 @@ class TestDataTypeEdgeCases:
             "price_c": [50.0, 51.0, 52.0],
         })  # Default integer index
 
-        contract = ContractTimeseries(
+        ContractTimeseries(
             contract_id="BAD_INDEX",
             category="Sports",
             data=df,
@@ -445,7 +444,7 @@ class TestZeroReturnFrozenState:
         result = compute_microstructure_regime(df)
 
         # No rows should be FROZEN (normal return and volume)
-        # They should be NORMAL since no other conditions are met
+        # They should be BASELINE since no other conditions are met
         assert not (result["microstructure_state"] == MicrostructureState.FROZEN.value).any()
 
 

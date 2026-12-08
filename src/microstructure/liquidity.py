@@ -1,28 +1,7 @@
 """
-Liquidity Depth and Resilience Metrics.
-
-This module consolidates all liquidity-related computations including
-volume features, depth analysis, and resilience measurement.
+Depth and liquidity resilience measures.
 
 Definitions:
-    Volume Z-Score:
-        z_t = (V_t - μ_t) / σ_t  if σ_t > 0, else 0
-        where:
-            μ_t = rolling mean of volume over window W (default W=20)
-            σ_t = rolling std of volume over window W
-            min_periods = 1 (computation begins from first observation)
-        Zero standard deviation yields z_t = 0 (not NaN).
-
-    Book Thinning:
-        book_thinning_t = (bid_range_t + ask_range_t) / 2
-        where:
-            bid_range_t = bid_high_t - bid_low_t
-            ask_range_t = ask_high_t - ask_low_t
-        Column priority: ["yes_bid_h", "bid_high"] for high, ["yes_bid_l", "bid_low"] for low.
-        Units: same as input price units (typically cents for prediction markets).
-        Interpretation: average intra-bar price movement on bid and ask sides;
-        larger values indicate wider price oscillation within the bar.
-
     Depth Resilience:
         R_t = N_negative / (N_positive + N_negative)  over window W (default W=10)
         where:
@@ -44,9 +23,6 @@ Definitions:
         recovery_rate = |{shocks with recovery}| / |{all shocks}|
         A shock is considered recovered if any observation within recovery_window_minutes
         satisfies spread <= median_spread. If shock_count = 0, recovery_rate = 1.0.
-
-References:
-    - Section 6: Liquidity resilience via spread-shock recovery
 """
 
 from __future__ import annotations
@@ -54,149 +30,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.utils.logging import get_logger
-
-logger = get_logger("microstructure.liquidity")
-
-
-# Volume features
-# Moved from: src/features/feature_engineering.py (LiquidityFeatures class)
-
-def compute_volume_features(
-    df: pd.DataFrame,
-    volume_ma_window: int = 20,
-) -> pd.DataFrame:
-    """
-    Extract volume-based liquidity features.
-
-    Definition:
-        volume_ma_t = (1/W) * Σ_{i=t-W+1}^{t} V_i  (rolling mean, min_periods=1)
-        volume_std_t = sqrt((1/(W-1)) * Σ_{i=t-W+1}^{t} (V_i - volume_ma_t)²)  (rolling std, min_periods=1)
-        volume_zscore_t = (V_t - volume_ma_t) / volume_std_t  if volume_std_t > 0, else 0
-        cumulative_volume_t = Σ_{i=1}^{t} V_i
-        volume_surge_t = V_t / volume_ma_t  (NaN if volume_ma_t = 0)
-        avg_trade_size_t = V_t / trade_count_t  if trade_count_t > 0, else NaN
-        log_volume_t = log(1 + V_t)
-
-        Window W = volume_ma_window parameter (default 20).
-        min_periods = 1 for all rolling computations.
-        Zero volume observations are included in computations; they are not filtered.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        DataFrame with volume data.
-    volume_ma_window : int
-        Window size for moving average.
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with volume features added.
-
-    Moved from
-    ----------
-    src/features/feature_engineering.py:224-270 (LiquidityFeatures.extract)
-    """
-    df = df.copy()
-
-    if "volume" not in df.columns:
-        return df
-
-    df["volume_ma"] = df["volume"].rolling(
-        window=volume_ma_window, min_periods=1
-    ).mean()
-
-    df["volume_std"] = df["volume"].rolling(
-        window=volume_ma_window, min_periods=1
-    ).std()
-
-    df["volume_zscore"] = np.where(
-        df["volume_std"] > 0,
-        (df["volume"] - df["volume_ma"]) / df["volume_std"],
-        0,
-    )
-
-    df["cumulative_volume"] = df["volume"].cumsum()
-    df["volume_surge"] = df["volume"] / df["volume_ma"].replace(0, np.nan)
-
-    if "trade_count" in df.columns:
-        df["avg_trade_size"] = np.where(
-            df["trade_count"] > 0,
-            df["volume"] / df["trade_count"],
-            np.nan,
-        )
-
-    df["log_volume"] = np.log1p(df["volume"])
-
-    return df
-
-
-# Depth features
-# Moved from: src/features/feature_engineering.py (DepthFeatures class)
-
-def compute_depth_features(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Extract order book depth features.
-
-    Definition:
-        bid_range_t = bid_high_t - bid_low_t
-        ask_range_t = ask_high_t - ask_low_t
-        book_thinning_t = (bid_range_t + ask_range_t) / 2
-
-        Column resolution (first match used):
-            bid_high: ["yes_bid_h", "bid_high"]
-            bid_low: ["yes_bid_l", "bid_low"]
-            ask_high: ["yes_ask_h", "ask_high"]
-            ask_low: ["yes_ask_l", "ask_low"]
-
-        Interpretation: bid_range and ask_range represent the intra-bar price
-        range on each side of the order book (high minus low within the bar).
-        book_thinning is the average of these ranges. This is a proxy for
-        quote volatility within the bar, not actual order book depth levels.
-        Higher values indicate more price movement within the aggregation period.
-
-        If spread column exists, depth_resilience is also computed via
-        compute_depth_resilience(df).
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        DataFrame with OHLC bid/ask data.
-
-    Returns
-    -------
-    pd.DataFrame
-        DataFrame with depth features added.
-
-    Moved from
-    ----------
-    src/features/feature_engineering.py:366-399 (DepthFeatures.extract)
-    """
-    df = df.copy()
-
-    bid_h = _find_column(df, ["yes_bid_h", "bid_high"])
-    bid_l = _find_column(df, ["yes_bid_l", "bid_low"])
-    ask_h = _find_column(df, ["yes_ask_h", "ask_high"])
-    ask_l = _find_column(df, ["yes_ask_l", "ask_low"])
-
-    if bid_h and bid_l:
-        df["bid_range"] = df[bid_h] - df[bid_l]
-
-    if ask_h and ask_l:
-        df["ask_range"] = df[ask_h] - df[ask_l]
-
-    if bid_h and bid_l and ask_h and ask_l:
-        df["book_thinning"] = (df["bid_range"] + df["ask_range"]) / 2
-
-    if "spread" in df.columns:
-        df["depth_resilience"] = compute_depth_resilience(df)
-
-    return df
-
-
-# Depth resilience
-# Moved from: src/microstructure/analysis.py (DepthAnalyzer class)
 
 def compute_depth_resilience(
     df: pd.DataFrame,
@@ -234,11 +67,6 @@ def compute_depth_resilience(
     -------
     pd.Series
         Depth resilience scores (0 to 1).
-
-    Moved from
-    ----------
-    src/microstructure/analysis.py:575-610 (DepthAnalyzer.compute_depth_resilience)
-    src/features/feature_engineering.py:408-419 (DepthFeatures._compute_depth_resilience)
     """
     if "spread" not in df.columns:
         return pd.Series(np.nan, index=df.index)
@@ -257,62 +85,6 @@ def compute_depth_resilience(
 
     return spread_change.rolling(window=window).apply(recovery_rate, raw=False)
 
-
-def compute_depth_impact(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Compute volume-weighted depth impact.
-
-    Definition:
-        volume_ma_t = rolling mean of volume over 20 periods (min_periods=1)
-        volume_spread_corr_t = Pearson correlation of (V, spread) over rolling window of 60 periods
-        large_volume_mask_t = True if V_t > 2 * volume_ma_t
-
-        post_large_spread_t = spread_t if large_volume_mask_{t-1} = True, else NaN
-
-        Interpretation:
-            volume_spread_corr: measures contemporaneous relationship between
-            trading activity and spread width. Positive correlation suggests
-            higher volume widens spreads (liquidity consumption).
-
-            post_large_spread: captures the spread observed immediately after
-            a large volume event (defined as volume exceeding 2x its 20-period MA).
-            Used to assess whether large trades impact subsequent liquidity.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        DataFrame with volume and spread data.
-
-    Returns
-    -------
-    pd.DataFrame
-        Depth impact metrics.
-
-    Moved from
-    ----------
-    src/microstructure/analysis.py:612-645 (DepthAnalyzer.compute_depth_impact)
-    """
-    if "volume" not in df.columns or "spread" not in df.columns:
-        return pd.DataFrame()
-
-    result = pd.DataFrame(index=df.index)
-
-    volume_ma = df["volume"].rolling(window=20, min_periods=1).mean()
-
-    result["volume_spread_corr"] = df["volume"].rolling(window=60).corr(df["spread"])
-
-    large_volume_mask = df["volume"] > 2 * volume_ma
-    result["post_large_spread"] = np.where(
-        large_volume_mask.shift(1).fillna(False),
-        df["spread"],
-        np.nan,
-    )
-
-    return result
-
-
-# Liquidity resilience (shock-recovery)
-# Moved from: src/microstructure/analysis.py (SpreadAnalyzer class)
 
 def compute_liquidity_resilience(
     df: pd.DataFrame,
@@ -367,10 +139,6 @@ def compute_liquidity_resilience(
         - median_recovery_minutes: Median time to recover
         - mean_recovery_minutes: Mean recovery time
         - recovery_rate: Proportion of shocks that recovered (0-1)
-
-    Moved from
-    ----------
-    src/microstructure/analysis.py:263-339 (SpreadAnalyzer.compute_liquidity_resilience)
     """
     if "spread" not in df.columns or len(df) < 20:
         return {
@@ -421,13 +189,3 @@ def compute_liquidity_resilience(
         "mean_recovery_minutes": np.mean(recovery_times) if recovery_times else np.nan,
         "recovery_rate": recovery_rate,
     }
-
-
-# Helper functions
-
-def _find_column(df: pd.DataFrame, candidates: list[str]) -> str | None:
-    """Find first matching column from candidates."""
-    for col in candidates:
-        if col in df.columns:
-            return col
-    return None

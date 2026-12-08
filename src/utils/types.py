@@ -12,9 +12,7 @@ from datetime import datetime
 from enum import Enum, auto
 from typing import Any, Protocol, TypeAlias
 
-import numpy as np
 import pandas as pd
-
 
 # Type aliases for clarity
 ContractID: TypeAlias = str
@@ -61,17 +59,6 @@ class DataFrequency(Enum):
     MINUTE = auto()
     HOUR = auto()
     DAY = auto()
-
-    @property
-    def pandas_freq(self) -> str:
-        """Return pandas frequency string."""
-        mapping = {
-            self.SECOND: "s",
-            self.MINUTE: "min",
-            self.HOUR: "h",
-            self.DAY: "D",
-        }
-        return mapping[self]
 
 
 @dataclass
@@ -160,16 +147,6 @@ class ContractMetadata:
 
 
 @dataclass
-class TimeseriesBar:
-    """Single timeseries observation."""
-    timestamp: Timestamp
-    contract_id: ContractID
-    price: OHLCV
-    quote: BidAsk
-    trade_count: int | None
-
-
-@dataclass
 class ContractTimeseries:
     """
     Container for contract timeseries data.
@@ -196,15 +173,8 @@ class ContractTimeseries:
         return self.data.index.min(), self.data.index.max()
 
     @property
-    def has_trades(self) -> bool:
-        """Check if contract has any trades."""
-        if "volume" not in self.data.columns:
-            return False
-        return self.data["volume"].sum() > 0
-
-    @property
     def duration_hours(self) -> float | None:
-        """Contract duration in hours (Section 13)."""
+        """Contract duration in hours."""
         if self.data.empty:
             return None
         start, end = self.date_range
@@ -247,18 +217,10 @@ class MarketDataset:
                 filtered.add(contract)
         return filtered
 
-    def filter_by_min_observations(self, min_obs: int) -> MarketDataset:
-        """Return subset with minimum observations."""
-        filtered = MarketDataset(metadata=self.metadata)
-        for contract in self.contracts.values():
-            if contract.n_observations >= min_obs:
-                filtered.add(contract)
-        return filtered
-
     @property
     def categories(self) -> list[Category]:
         """Unique categories in dataset."""
-        return list(set(c.category for c in self.contracts.values()))
+        return sorted({c.category for c in self.contracts.values()})
 
     @property
     def contract_ids(self) -> list[ContractID]:
@@ -284,28 +246,6 @@ class MarketDataset:
         panel = panel.set_index(["contract_id", "timestamp"])
         return panel.sort_index()
 
-    def summary(self) -> pd.DataFrame:
-        """Generate summary statistics for all contracts."""
-        records = []
-        for contract in self.contracts.values():
-            record = {
-                "contract_id": contract.contract_id,
-                "category": contract.category,
-                "n_observations": contract.n_observations,
-                "frequency": contract.frequency.name,
-            }
-            date_range = contract.date_range
-            if date_range:
-                record["start_date"] = date_range[0]
-                record["end_date"] = date_range[1]
-            if "volume" in contract.data.columns:
-                record["total_volume"] = contract.data["volume"].sum()
-            if "price_c" in contract.data.columns:
-                record["mean_price"] = contract.data["price_c"].mean()
-            records.append(record)
-
-        return pd.DataFrame(records)
-
 
 @dataclass
 class AnalyticsResult:
@@ -317,25 +257,9 @@ class AnalyticsResult:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
-class DataTransformer(Protocol):
-    """Protocol for data transformation operations."""
-
-    def transform(self, data: MarketDataset) -> MarketDataset:
-        """Apply transformation to dataset."""
-        ...
-
-
 class FeatureExtractor(Protocol):
     """Protocol for feature extraction operations."""
 
     def extract(self, data: ContractTimeseries) -> pd.DataFrame:
         """Extract features from timeseries."""
-        ...
-
-
-class Analyzer(Protocol):
-    """Protocol for analysis operations."""
-
-    def analyze(self, data: MarketDataset) -> AnalyticsResult:
-        """Run analysis on dataset."""
         ...

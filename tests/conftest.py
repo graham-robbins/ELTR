@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.utils.config import load_config, ELTRConfig
+from src.utils.config import ELTRConfig, load_config
 from src.utils.types import ContractTimeseries, MarketDataset
 
 

@@ -5,8 +5,8 @@ Provides loaders for Kalshi prediction market data.
 """
 
 from src.ingest.kalshi_loader import (
-    KalshiDataLoader,
     ContractLoader,
+    KalshiDataLoader,
     MetadataLoader,
     SchemaValidator,
     TimestampParser,

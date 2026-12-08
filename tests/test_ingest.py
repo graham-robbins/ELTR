@@ -8,15 +8,14 @@ After installing package with: pip install -e .
 import pandas as pd
 import pytest
 
-from src.utils.config import load_config
-from src.utils.types import DataFrequency, MarketDataset
 from src.ingest.kalshi_loader import (
-    KalshiDataLoader,
     ContractLoader,
-    MetadataLoader,
+    KalshiDataLoader,
     SchemaValidator,
     TimestampParser,
 )
+from src.utils.config import load_config
+from src.utils.types import DataFrequency, MarketDataset
 
 
 class TestTimestampParser:

@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
-import numpy as np
 import pandas as pd
 
 from src.utils.config import ELTRConfig, get_config
@@ -25,7 +24,6 @@ from src.utils.types import (
     DataFrequency,
     MarketDataset,
 )
-
 
 # Security: Pattern for valid contract IDs (alphanumeric, underscore, hyphen only)
 VALID_CONTRACT_ID_PATTERN = re.compile(r'^[a-zA-Z0-9_\-]+$')
@@ -92,10 +90,11 @@ def sanitize_filename(filename: str) -> str:
 
     return filename
 
+
 logger = get_logger("ingest")
 
 
-# Category canonicalization mapping (Section 8)
+# Category canonicalization mapping
 CATEGORY_ALIASES = {
     # Sports
     "sports": "Sports",
@@ -136,7 +135,7 @@ CANONICAL_CATEGORIES = ["Sports", "Politics", "Economics", "Crypto", "Weather"]
 
 def canonical_category(category: str) -> str:
     """
-    Canonicalize category name (Section 8).
+    Canonicalize category name.
 
     Parameters
     ----------
@@ -160,11 +159,11 @@ def canonical_category(category: str) -> str:
 
 
 def infer_event_time(
-    contract: "ContractTimeseries",
-    metadata: "ContractMetadata | None" = None,
+    contract: ContractTimeseries,
+    metadata: ContractMetadata | None = None,
 ) -> pd.Timestamp | None:
     """
-    Infer event time based on category-specific rules (Section 2).
+    Infer event time based on category-specific rules.
 
     Parameters
     ----------
@@ -344,7 +343,7 @@ class TimestampParser:
     """
     Handles timestamp parsing and timezone conversion.
 
-    Forces UTC normalization during ingestion (Section 16).
+    Forces UTC normalization during ingestion.
     Converts raw datetime strings to standardized pandas Timestamps
     with proper timezone handling.
     """
@@ -358,17 +357,17 @@ class TimestampParser:
         input_tz : str
             Input timezone (default UTC).
         output_tz : str
-            Output timezone for storage. FORCED TO UTC (Section 16).
+            Output timezone for storage. Always UTC.
         """
         self.input_tz = input_tz
-        # Force UTC for all internal storage (Section 16)
+        # Force UTC for all internal storage
         self.output_tz = "UTC"
 
     def parse(self, series: pd.Series) -> pd.DatetimeIndex:
         """
         Parse datetime strings to DatetimeIndex in UTC.
 
-        Forces UTC normalization per Section 16.
+        Forces UTC normalization.
 
         Parameters
         ----------
@@ -391,7 +390,7 @@ class TimestampParser:
 
     def _normalize_to_utc(self, dt_index: pd.DatetimeIndex) -> pd.DatetimeIndex:
         """
-        Normalize DatetimeIndex to UTC (Section 16).
+        Normalize DatetimeIndex to UTC.
 
         Handles both naive and tz-aware inputs.
 
@@ -415,14 +414,6 @@ class TimestampParser:
     def to_eastern(self, timestamps: pd.DatetimeIndex) -> pd.DatetimeIndex:
         """Convert timestamps to Eastern Time for display."""
         return timestamps.tz_convert("America/New_York")
-
-    def to_utc(self, timestamps: pd.DatetimeIndex) -> pd.DatetimeIndex:
-        """
-        Ensure timestamps are in UTC (Section 16).
-
-        This is the SINGLE NORMALIZATION POINT for all timestamps.
-        """
-        return self._normalize_to_utc(timestamps)
 
 
 class ContractLoader:
@@ -634,28 +625,6 @@ class MetadataLoader:
             df["category"] = df["pm_category"]
         return df
 
-    def get_contract_metadata(self, contract_id: ContractID) -> ContractMetadata | None:
-        """
-        Get metadata for specific contract.
-
-        Parameters
-        ----------
-        contract_id : ContractID
-            Contract identifier.
-
-        Returns
-        -------
-        ContractMetadata | None
-            Contract metadata or None if not found.
-        """
-        metadata_df = self.load()
-        if contract_id not in metadata_df.index:
-            return None
-
-        row = metadata_df.loc[contract_id]
-        row["contract_id"] = contract_id
-        return ContractMetadata.from_series(row)
-
 
 class KalshiDataLoader:
     """
@@ -728,7 +697,7 @@ class KalshiDataLoader:
                         )
                         contract.metadata.contract_id = contract.contract_id
 
-                    # Infer event time based on category (Section 2)
+                    # Infer event time based on category
                     contract.event_time = infer_event_time(contract, contract.metadata)
 
                     dataset.add(contract)
@@ -768,46 +737,6 @@ class KalshiDataLoader:
             contract = self.contract_loader.load(filepath, category)
             if contract is not None:
                 yield contract
-
-    def load_contract(
-        self, contract_id: ContractID, category: Category | None = None
-    ) -> ContractTimeseries | None:
-        """
-        Load a specific contract by ID.
-
-        Parameters
-        ----------
-        contract_id : ContractID
-            Contract identifier.
-        category : Category | None
-            Category hint. Searches all categories if None.
-
-        Returns
-        -------
-        ContractTimeseries | None
-            Contract data or None if not found.
-
-        Raises
-        ------
-        ValueError
-            If contract_id contains invalid characters (path traversal prevention).
-        """
-        # Security: Sanitize contract_id to prevent path traversal
-        safe_contract_id = sanitize_contract_id(contract_id)
-
-        if category is not None:
-            filepath = self.config.data.csv_path / category / f"{safe_contract_id}.csv"
-            if filepath.exists():
-                return self.contract_loader.load(filepath, category)
-            return None
-
-        for cat in self.config.categories:
-            filepath = self.config.data.csv_path / cat / f"{safe_contract_id}.csv"
-            if filepath.exists():
-                return self.contract_loader.load(filepath, cat)
-
-        logger.warning(f"Contract not found: {safe_contract_id}")
-        return None
 
     def get_available_contracts(self) -> pd.DataFrame:
         """

@@ -2,14 +2,11 @@
 Time binning utilities for cross-contract analysis.
 
 Provides normalized time axes for comparing contracts with different
-lifespans and event times. This module is the SINGLE SOURCE OF TRUTH
-for all lifecycle computations across the ELTR platform.
+lifespans and event times, including the lifecycle position used by
+every other module.
 """
 
 from __future__ import annotations
-
-from enum import Enum, auto
-from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -20,14 +17,7 @@ from src.utils.logging import get_logger
 logger = get_logger("time_binning")
 
 
-class TimeBinMode(Enum):
-    """Available time binning modes."""
-    LIFECYCLE = auto()
-    TTS_HOURS = auto()
-    EVENT_ALIGNED = auto()
-
-
-# Nonlinear lifecycle bin edges per Section 10
+# Nonlinear lifecycle bin edges
 NONLINEAR_BIN_EDGES = [0.0, 0.05, 0.20, 0.80, 0.95, 1.0]
 NONLINEAR_BIN_LABELS = [0, 1, 2, 3, 4]
 
@@ -41,9 +31,6 @@ def compute_lifecycle_features(
 ) -> pd.DataFrame:
     """
     Compute contract lifecycle normalization features.
-
-    This is the SINGLE SOURCE OF TRUTH for lifecycle computation.
-    All other modules must use this function.
 
     Parameters
     ----------
@@ -140,7 +127,7 @@ def make_lifecycle_bins(
     lifecycle_col : str
         Name of lifecycle column.
     nonlinear : bool
-        Use nonlinear bin edges per Section 10.
+        Use nonlinear bin edges.
 
     Returns
     -------
@@ -437,7 +424,7 @@ def compute_binned_trajectory(
     percentiles : list[float] | None
         Percentiles for bands. Defaults to [10, 25, 50, 75, 90].
     smooth_window : int
-        Rolling median smoothing window (Section 14).
+        Rolling median smoothing window.
 
     Returns
     -------
@@ -474,7 +461,7 @@ def compute_binned_trajectory(
     centers = df.groupby(bin_col)[center_col].first()
     result = result.join(centers)
 
-    # Apply rolling median smoothing per Section 14
+    # Apply rolling median smoothing
     if smooth_window > 1:
         for col in result.columns:
             if col.startswith("p") and col != "count":
@@ -493,7 +480,7 @@ def resample_to_1min(
     price_col: str = "price_c",
 ) -> pd.DataFrame:
     """
-    Resample contract data to fixed 1-minute intervals (Section 3).
+    Resample contract data to fixed 1-minute intervals.
 
     This prevents false volatility bursts from irregular sampling.
 
@@ -572,29 +559,3 @@ def resample_to_1min(
         resampled["trade_count"] = resampled["trade_count"].fillna(0)
 
     return resampled
-
-
-def detect_gaps(
-    df: pd.DataFrame,
-    gap_threshold_minutes: float = 10.0,
-) -> pd.Series:
-    """
-    Detect time gaps in data that exceed threshold.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        DataFrame with DatetimeIndex.
-    gap_threshold_minutes : float
-        Minimum gap size to flag.
-
-    Returns
-    -------
-    pd.Series
-        Boolean series where True indicates gap after that row.
-    """
-    if len(df) < 2:
-        return pd.Series(False, index=df.index)
-
-    time_diffs = df.index.to_series().diff().dt.total_seconds() / 60
-    return time_diffs > gap_threshold_minutes

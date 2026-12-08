@@ -25,10 +25,15 @@ Thumbs.db
 # Jupyter
 .ipynb_checkpoints/
 
-# Project-specific exclusions
-data/
-output/
-final_tables/
+# Packaging and tool caches
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Pipeline logs
 logs/
 
 # Credentials and secrets

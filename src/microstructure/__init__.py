@@ -1,140 +1,63 @@
 """
-Microstructure analysis module for ELTR platform.
+Market microstructure measures and state classification.
 
-Provides market microstructure analytics and event analysis.
-
-Module Structure:
-    - spread.py: Bid-ask spread computation and analysis
-    - liquidity.py: Depth and resilience metrics
-    - bursts.py: Surge and burst detection
-    - regimes.py: State classification and Markov transitions
-    - lifecycle.py: Contract lifecycle normalization
-    - analysis.py: Orchestration layer (backward compatible)
-    - event_alignment.py: Event-aligned trajectory analysis
+Modules:
+    - regimes.py: six-state microstructure classification (Section 3.2)
+    - spread.py: bid-ask spread percentiles and collapse slope
+    - liquidity.py: depth and liquidity resilience
+    - bursts.py: volume and volatility surge detection
+    - analysis.py: per-contract microstructure summary
+    - event_alignment.py: event-aligned trajectory aggregation
 """
 
-# Core orchestration and backward-compatible classes
 from src.microstructure.analysis import (
     MicrostructureAnalyzer,
-    SurgeDetector,
-    SpreadAnalyzer,
-    TrajectoryAnalyzer,
-    DepthAnalyzer,
-    PrePostAnalyzer,
-    SurgeEvent,
-    EventWindow,
     MicrostructureMetrics,
     analyze_microstructure,
-    run_full_analysis,
 )
-
-# Spread module
-from src.microstructure.spread import (
-    compute_spread_features,
-    compute_effective_spread,
-    compute_spread_collapse_slope,
-    compute_spread_curve,
-    compute_spread_percentiles,
-    compute_spread_regime_stats,
+from src.microstructure.bursts import (
+    SurgeEvent,
+    detect_volatility_surges,
+    detect_volume_surges,
 )
-
-# Liquidity module
+from src.microstructure.event_alignment import (
+    AggregatedTrajectory,
+    AlignedTrajectory,
+    EventAligner,
+    EventTrajectoryAnalyzer,
+    TrajectoryAggregator,
+    compute_event_trajectories,
+)
 from src.microstructure.liquidity import (
-    compute_volume_features,
-    compute_depth_features,
     compute_depth_resilience,
-    compute_depth_impact,
     compute_liquidity_resilience,
 )
-
-# Bursts module
-from src.microstructure.bursts import (
-    detect_volume_surges,
-    detect_volatility_surges,
-    compute_surge_ratio,
-    classify_volatility_burst,
-    compute_burst_intensity,
-)
-
-# Regimes module
 from src.microstructure.regimes import (
     MicrostructureState,
-    compute_event_regime,
     compute_microstructure_regime,
-    compute_transition_matrix,
-    compute_regime_entropy,
 )
-
-# Lifecycle module
-from src.microstructure.lifecycle import (
-    LIFECYCLE_BIN_EDGES,
-    LIFECYCLE_PHASE_NAMES,
-    compute_lifecycle_features,
-    make_lifecycle_bins,
-    assign_lifecycle_bins,
-    compute_binned_trajectory,
-)
-
-# Event alignment (unchanged)
-from src.microstructure.event_alignment import (
-    AlignedTrajectory,
-    AggregatedTrajectory,
-    EventAligner,
-    TrajectoryAggregator,
-    EventTrajectoryAnalyzer,
-    compute_event_trajectories,
+from src.microstructure.spread import (
+    compute_spread_collapse_slope,
+    compute_spread_percentiles,
 )
 
 __all__ = [
-    # Orchestration classes (backward compatible)
-    "MicrostructureAnalyzer",
-    "SurgeDetector",
-    "SpreadAnalyzer",
-    "TrajectoryAnalyzer",
-    "DepthAnalyzer",
-    "PrePostAnalyzer",
-    "SurgeEvent",
-    "EventWindow",
-    "MicrostructureMetrics",
-    "analyze_microstructure",
-    "run_full_analysis",
-    # Spread functions
-    "compute_spread_features",
-    "compute_effective_spread",
-    "compute_spread_collapse_slope",
-    "compute_spread_curve",
-    "compute_spread_percentiles",
-    "compute_spread_regime_stats",
-    # Liquidity functions
-    "compute_volume_features",
-    "compute_depth_features",
-    "compute_depth_resilience",
-    "compute_depth_impact",
-    "compute_liquidity_resilience",
-    # Burst functions
-    "detect_volume_surges",
-    "detect_volatility_surges",
-    "compute_surge_ratio",
-    "classify_volatility_burst",
-    "compute_burst_intensity",
-    # Regime functions
-    "MicrostructureState",
-    "compute_event_regime",
-    "compute_microstructure_regime",
-    "compute_transition_matrix",
-    "compute_regime_entropy",
-    # Lifecycle functions
-    "LIFECYCLE_BIN_EDGES",
-    "LIFECYCLE_PHASE_NAMES",
-    "compute_lifecycle_features",
-    "make_lifecycle_bins",
-    "assign_lifecycle_bins",
-    "compute_binned_trajectory",
-    # Event alignment
-    "AlignedTrajectory",
     "AggregatedTrajectory",
+    "AlignedTrajectory",
     "EventAligner",
-    "TrajectoryAggregator",
     "EventTrajectoryAnalyzer",
+    "MicrostructureAnalyzer",
+    "MicrostructureMetrics",
+    "MicrostructureState",
+    "SurgeEvent",
+    "TrajectoryAggregator",
+    "analyze_microstructure",
+    "compute_depth_resilience",
     "compute_event_trajectories",
+    "compute_liquidity_resilience",
+    "compute_microstructure_regime",
+    "compute_spread_collapse_slope",
+    "compute_spread_percentiles",
+    "detect_volatility_surges",
+    "detect_volume_surges",
 ]

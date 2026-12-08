@@ -1,92 +1,25 @@
 """
-Metrics export module for ELTR platform.
-
-Provides comprehensive CSV export functionality for all
-microstructure metrics, regime statistics, and trajectory data.
+CSV export of contract, category, lifecycle and regime-transition metrics.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
 
 from src.utils.config import ELTRConfig, get_config
 from src.utils.logging import get_logger
-from src.utils.types import ContractTimeseries, MarketDataset
+from src.utils.normalization import normalize_series
 from src.utils.time_binning import (
     compute_lifecycle_features,
     make_lifecycle_bins,
-    aggregate_by_bins,
 )
-from src.utils.normalization import normalize_series
+from src.utils.types import ContractTimeseries, MarketDataset
 
 logger = get_logger("export")
-
-
-def sanitize_output_path(output_path: Path | str, base_dir: Path | None = None) -> Path:
-    """
-    Sanitize output path to prevent path traversal attacks.
-
-    Ensures output paths don't escape their expected directory via
-    directory traversal sequences.
-
-    Parameters
-    ----------
-    output_path : Path | str
-        User-provided output path.
-    base_dir : Path | None
-        Expected base directory for outputs. If provided, validates
-        that the resolved path is within this directory.
-
-    Returns
-    -------
-    Path
-        Sanitized output path.
-
-    Raises
-    ------
-    ValueError
-        If the output path would escape base_dir through path traversal.
-    """
-    output_path = Path(output_path)
-
-    # If a base_dir is provided, ensure the path stays within it
-    if base_dir is not None:
-        base_dir = Path(base_dir).resolve()
-
-        # Handle both absolute and relative paths
-        if output_path.is_absolute():
-            resolved = output_path.resolve()
-        else:
-            resolved = (base_dir / output_path).resolve()
-
-        # Verify the resolved path is under base_dir
-        # This is the authoritative check - it catches all traversal attempts
-        # regardless of how they're encoded (../, symlinks, etc.)
-        try:
-            resolved.relative_to(base_dir)
-        except ValueError:
-            raise ValueError(
-                f"Security error: Output path '{output_path}' would escape "
-                f"base directory '{base_dir}'"
-            )
-
-        return resolved
-
-    # Without a base_dir, check for obvious traversal patterns
-    # but allow legitimate filenames containing ".."
-    path_str = str(output_path)
-    traversal_patterns = ['/../', '\\..\\', '../', '..\\']
-    if path_str.startswith('..') or any(p in path_str for p in traversal_patterns):
-        raise ValueError(
-            f"Security error: Path traversal detected in output path: '{output_path}'"
-        )
-
-    return output_path
 
 
 @dataclass
@@ -420,9 +353,6 @@ class MetricsExporter:
 
         if output_path is None:
             output_path = self.config.output.tables_path / "contract_summary_extended.csv"
-        else:
-            # Security: Sanitize user-provided path
-            output_path = sanitize_output_path(output_path, self.config.output.tables_path)
 
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -502,9 +432,6 @@ class MetricsExporter:
 
         if output_path is None:
             output_path = self.config.output.tables_path / "category_summary_extended.csv"
-        else:
-            # Security: Sanitize user-provided path
-            output_path = sanitize_output_path(output_path, self.config.output.tables_path)
 
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -595,9 +522,6 @@ class MetricsExporter:
 
         if output_path is None:
             output_path = self.config.output.tables_path / "lifecycle_binned_metrics.csv"
-        else:
-            # Security: Sanitize user-provided path
-            output_path = sanitize_output_path(output_path, self.config.output.tables_path)
 
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -673,9 +597,6 @@ class MetricsExporter:
 
         if output_path is None:
             output_path = self.config.output.tables_path / "regime_transitions.csv"
-        else:
-            # Security: Sanitize user-provided path
-            output_path = sanitize_output_path(output_path, self.config.output.tables_path)
 
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)

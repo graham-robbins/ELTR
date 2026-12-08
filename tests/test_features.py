@@ -9,20 +9,20 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.utils.config import load_config
-from src.utils.types import ContractTimeseries, MarketDataset
 from src.features.feature_engineering import (
-    FeatureEngineer,
-    ReturnFeatures,
-    VolatilityFeatures,
-    LiquidityFeatures,
-    SpreadFeatures,
     DepthFeatures,
-    RegimeFeatures,
+    FeatureEngineer,
     LifecycleFeatures,
+    LiquidityFeatures,
     MicrostructureRegimeFeatures,
     MicrostructureState,
+    RegimeFeatures,
+    ReturnFeatures,
+    SpreadFeatures,
+    VolatilityFeatures,
 )
+from src.utils.config import load_config
+from src.utils.types import ContractTimeseries, MarketDataset
 
 
 def create_sample_df(n_rows: int = 100) -> pd.DataFrame:
@@ -467,7 +467,7 @@ class TestMicrostructureRegimeFeatures:
 
         result = extractor.extract(df)
 
-        valid_names = ["frozen", "thin", "normal", "active_info", "volatility_burst", "resolution_drift", "unknown"]
+        valid_names = ["frozen", "thin", "baseline", "active_info", "volatility_burst", "resolution_drift", "unknown"]
         state_names = result["microstructure_state_name"].dropna().unique()
         for name in state_names:
             assert name in valid_names

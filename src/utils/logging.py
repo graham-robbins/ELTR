@@ -11,7 +11,7 @@ import logging
 import sys
 from pathlib import Path
 
-from src.utils.config import get_config, ELTRConfig
+from src.utils.config import ELTRConfig, get_config
 
 
 def setup_logging(config: ELTRConfig | None = None) -> logging.Logger:

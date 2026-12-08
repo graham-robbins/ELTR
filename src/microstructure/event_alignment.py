@@ -8,8 +8,7 @@ cross-contract comparison with aligned temporal axes.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from typing import Callable
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -23,12 +22,10 @@ from src.utils.types import (
     ContractTimeseries,
     MarketDataset,
 )
-from src.utils.normalization import normalize_series
-from src.utils.time_binning import detect_gaps
 
 logger = get_logger("event_alignment")
 
-# Default gap threshold for masking interpolated values (Section 7)
+# Default gap threshold for masking interpolated values
 DEFAULT_GAP_THRESHOLD_MINUTES = 10.0
 
 
@@ -90,7 +87,7 @@ class EventAligner:
         interpolation_method : str
             Interpolation method (linear, nearest, cubic).
         gap_threshold_minutes : float
-            Gap threshold for masking interpolated values (Section 7).
+            Gap threshold for masking interpolated values.
             Interpolated values spanning gaps > threshold will be masked as NaN.
         """
         self.grid_hours_pre = grid_hours_pre
@@ -202,7 +199,7 @@ class EventAligner:
         """
         Interpolate values to common time grid.
 
-        Masks interpolated values that span gaps > threshold (Section 7).
+        Masks interpolated values that span gaps > threshold.
         """
         mask = ~(np.isnan(x) | np.isnan(y))
         x_valid = x[mask]
@@ -250,7 +247,7 @@ class EventAligner:
             result = np.full_like(self._time_grid, np.nan)
             result[grid_mask] = f(self._time_grid[grid_mask])
 
-            # Mask interpolated values spanning long gaps (Section 7)
+            # Mask interpolated values spanning long gaps
             result = self._mask_long_gaps(result, x_sorted)
 
             return result
@@ -265,7 +262,7 @@ class EventAligner:
         x_sorted: np.ndarray,
     ) -> np.ndarray:
         """
-        Mask interpolated values that span gaps > threshold (Section 7).
+        Mask interpolated values that span gaps > threshold.
 
         Parameters
         ----------
@@ -310,7 +307,7 @@ class TrajectoryAggregator:
 
     Computes median trajectories and percentile bands for
     cross-contract comparison. Supports weighted aggregation
-    based on observation counts (Section 11).
+    based on observation counts.
     """
 
     def __init__(
@@ -326,7 +323,7 @@ class TrajectoryAggregator:
         percentiles : list[float] | None
             Percentiles for bands. Defaults to [10, 25, 75, 90].
         use_weighted : bool
-            Use weighted aggregation based on observation counts (Section 11).
+            Use weighted aggregation based on observation counts.
         """
         self.percentiles = percentiles or [10, 25, 75, 90]
         self.use_weighted = use_weighted
@@ -342,7 +339,7 @@ class TrajectoryAggregator:
         """
         Aggregate trajectories for a single metric.
 
-        Uses weighted median/percentiles based on observation counts (Section 11).
+        Uses weighted median/percentiles based on observation counts.
 
         Parameters
         ----------
@@ -384,7 +381,7 @@ class TrajectoryAggregator:
 
             all_values[i, :] = values
 
-            # Extract observation count for weighting (Section 11)
+            # Extract observation count for weighting
             if self.use_weighted and "n_original_obs" in traj.metadata:
                 weights[i] = traj.metadata["n_original_obs"]
 
@@ -393,7 +390,7 @@ class TrajectoryAggregator:
 
         with np.errstate(all="ignore"):
             if self.use_weighted:
-                # Weighted aggregation (Section 11)
+                # Weighted aggregation
                 median = self._weighted_percentile_by_column(all_values, weights, 50)
                 mean = self._weighted_mean_by_column(all_values, weights)
                 p10 = self._weighted_percentile_by_column(all_values, weights, 10)
@@ -434,7 +431,7 @@ class TrajectoryAggregator:
         percentile: float,
     ) -> np.ndarray:
         """
-        Compute weighted percentile for each column (Section 11).
+        Compute weighted percentile for each column.
 
         Parameters
         ----------
@@ -493,7 +490,7 @@ class TrajectoryAggregator:
         weights: np.ndarray,
     ) -> np.ndarray:
         """
-        Compute weighted mean for each column (Section 11).
+        Compute weighted mean for each column.
 
         Parameters
         ----------
@@ -606,7 +603,7 @@ class TrajectoryAggregator:
 
         categories = [None]
         if by_category:
-            cat_set = set(t.category for t in trajectories)
+            cat_set = {t.category for t in trajectories}
             categories = list(cat_set) + [None]
 
         results = {}
