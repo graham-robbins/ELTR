@@ -111,7 +111,7 @@ class MicrostructureAnalyzer:
         avg_spread = df["spread"].mean() if "spread" in df.columns else np.nan
         avg_spread_pct = df["spread_pct"].mean() if "spread_pct" in df.columns else np.nan
         avg_volume = df["volume"].mean() if "volume" in df.columns else np.nan
-        volatility = df["volatility_short"].mean() if "volatility_short" in df.columns else np.nan
+        volatility = df["rolling_volatility"].mean() if "rolling_volatility" in df.columns else np.nan
 
         depth_resilience = compute_depth_resilience(df)
         avg_resilience = depth_resilience.mean() if not depth_resilience.empty else np.nan
@@ -218,8 +218,8 @@ class MicrostructureAnalyzer:
                     spreads.extend(df["spread"].dropna().tolist())
                 if "volume" in df.columns:
                     volumes.extend(df["volume"].dropna().tolist())
-                if "volatility_short" in df.columns:
-                    volatilities.extend(df["volatility_short"].dropna().tolist())
+                if "rolling_volatility" in df.columns:
+                    volatilities.extend(df["rolling_volatility"].dropna().tolist())
 
             records.append({
                 "category": category,

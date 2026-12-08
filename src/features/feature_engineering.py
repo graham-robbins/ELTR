@@ -12,6 +12,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
+from src.microstructure.liquidity import compute_depth_resilience
 from src.microstructure.regimes import (
     MicrostructureState,
 )
@@ -57,9 +58,8 @@ class FeatureExtractor(ABC):
 
 class ReturnFeatures(FeatureExtractor):
     """
-    Extracts return-based features.
-
-    Computes percent returns and logit returns from price data.
+    Extracts midprice returns (Eq. 4): r_t = (m_t - m_{t-1}) / m_{t-1},
+    with m_t = (a_t + b_t) / 2 (Eq. 2).
     """
 
     @property
@@ -73,7 +73,7 @@ class ReturnFeatures(FeatureExtractor):
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with price columns.
+            DataFrame with yes_bid_c and yes_ask_c columns.
 
         Returns
         -------
@@ -82,24 +82,17 @@ class ReturnFeatures(FeatureExtractor):
         """
         df = df.copy()
 
-        price_col = self._get_price_column(df)
-        if price_col is None:
+        if "yes_bid_c" not in df.columns or "yes_ask_c" not in df.columns:
             return df
 
-        df["pct_return"] = df[price_col].pct_change()
-        df["log_return"] = np.log(df[price_col] / df[price_col].shift(1))
-        df["logit_return"] = self._compute_logit_return(df[price_col])
+        midprice = (df["yes_bid_c"] + df["yes_ask_c"]) / 2
+
+        df["pct_return"] = midprice.pct_change()
+        df["log_return"] = np.log(midprice / midprice.shift(1))
+        df["logit_return"] = self._compute_logit_return(midprice)
         df["abs_return"] = df["pct_return"].abs()
 
         return df
-
-    def _get_price_column(self, df: pd.DataFrame) -> str | None:
-        """Get primary price column."""
-        candidates = ["price_c", "price", "close", "last_price"]
-        for col in candidates:
-            if col in df.columns:
-                return col
-        return None
 
     def _compute_logit_return(self, prices: pd.Series) -> pd.Series:
         """
@@ -401,7 +394,7 @@ class DepthFeatures(FeatureExtractor):
             df["book_thinning"] = (df["bid_range"] + df["ask_range"]) / 2
 
         if "spread" in df.columns:
-            df["depth_resilience"] = self._compute_depth_resilience(df)
+            df["depth_resilience"] = compute_depth_resilience(df)
 
         return df
 
@@ -411,19 +404,6 @@ class DepthFeatures(FeatureExtractor):
             if col in df.columns:
                 return col
         return None
-
-    def _compute_depth_resilience(self, df: pd.DataFrame, window: int = 10) -> pd.Series:
-        """
-        Compute depth resilience metric.
-
-        Measures how quickly spreads return to normal after widening.
-        """
-        spread_change = df["spread"].diff()
-        spread_recovery = spread_change.rolling(window=window).apply(
-            lambda x: (x < 0).sum() / len(x) if len(x) > 0 else np.nan,
-            raw=False,
-        )
-        return spread_recovery
 
 
 class RegimeFeatures(FeatureExtractor):

@@ -72,18 +72,10 @@ def compute_depth_resilience(
         return pd.Series(np.nan, index=df.index)
 
     spread_change = df["spread"].diff()
-
-    def recovery_rate(x):
-        if len(x) < 2:
-            return np.nan
-        positive = (x > 0).sum()
-        negative = (x < 0).sum()
-        total = positive + negative
-        if total == 0:
-            return np.nan
-        return negative / total
-
-    return spread_change.rolling(window=window).apply(recovery_rate, raw=False)
+    complete = spread_change.notna().astype(float).rolling(window=window).sum() == window
+    negative = (spread_change < 0).astype(float).rolling(window=window).sum()
+    total = (spread_change != 0).astype(float).rolling(window=window).sum()
+    return (negative / total).where(complete & (total > 0))
 
 
 def compute_liquidity_resilience(

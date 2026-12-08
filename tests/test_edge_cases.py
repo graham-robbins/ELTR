@@ -399,53 +399,41 @@ class TestPostResolutionFiltering:
         assert len(result) == 0
 
 
-class TestZeroReturnFrozenState:
-    """Tests for zero-return FROZEN state condition."""
+class TestFrozenAndResolutionDrift:
+    """Frozen follows Eq. 8 alone; Resolution Drift (Eq. 13) is reachable."""
 
-    def test_frozen_on_zero_return(self):
-        """Test that zero pct_return triggers FROZEN state."""
+    @pytest.mark.parametrize("volume,expected", [
+        (0, MicrostructureState.FROZEN),
+        (100, MicrostructureState.BASELINE),
+    ])
+    def test_frozen_depends_on_volume_not_returns(self, volume, expected):
+        """A zero return with positive volume is not Frozen."""
         df = pd.DataFrame({
-            "price_c": [50.0, 50.0, 50.0, 50.0, 50.0],
-            "volume": [100, 100, 100, 100, 100],
-            "pct_return": [0.01, 0.0, 0.0, 0.0, 0.01],
-            "spread_pct": [0.02, 0.02, 0.02, 0.02, 0.02],
+            "volume": [volume] * 5,
+            "pct_return": [0.0] * 5,
+            "spread_pct": [0.02] * 5,
         }, index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"))
 
         result = compute_microstructure_regime(df)
 
-        # Rows with zero return should be FROZEN
-        assert result.iloc[1]["microstructure_state"] == MicrostructureState.FROZEN.value
-        assert result.iloc[2]["microstructure_state"] == MicrostructureState.FROZEN.value
-        assert result.iloc[3]["microstructure_state"] == MicrostructureState.FROZEN.value
+        assert (result["microstructure_state"] == expected.value).all()
 
-    def test_frozen_zero_return_overrides_other_states(self):
-        """Test that zero return FROZEN has highest priority."""
+    def test_quiet_late_trading_is_resolution_drift(self):
+        """Steady traded minutes with tight spreads and no price movement after ℓ = 0.9."""
+        n = 100
         df = pd.DataFrame({
-            "price_c": [50.0] * 10,
-            "volume": [1000] * 10,  # High volume (not low volume frozen)
-            "pct_return": [0.0] * 10,  # All zero returns
-            "spread_pct": [0.20] * 10,  # Wide spread (would be THIN)
-        }, index=pd.date_range("2024-01-01", periods=10, freq="min", tz="UTC"))
+            "volume": [10] * n,
+            "pct_return": [0.0] * n,
+            "spread_pct": [0.02] * n,
+            "lifecycle_ratio": np.linspace(0, 1, n),
+        }, index=pd.date_range("2024-01-01", periods=n, freq="min", tz="UTC"))
 
         result = compute_microstructure_regime(df)
 
-        # All should be FROZEN because zero return has highest priority
-        assert (result["microstructure_state"] == MicrostructureState.FROZEN.value).all()
-
-    def test_non_zero_return_not_frozen(self):
-        """Test that non-zero return does not trigger FROZEN state."""
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0, 53.0, 54.0],
-            "volume": [100, 100, 100, 100, 100],
-            "pct_return": [0.02, 0.02, 0.02, 0.02, 0.02],
-            "spread_pct": [0.02, 0.02, 0.02, 0.02, 0.02],
-        }, index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"))
-
-        result = compute_microstructure_regime(df)
-
-        # No rows should be FROZEN (normal return and volume)
-        # They should be BASELINE since no other conditions are met
-        assert not (result["microstructure_state"] == MicrostructureState.FROZEN.value).any()
+        late = df["lifecycle_ratio"] > 0.90
+        states = result["microstructure_state"]
+        assert (states[late] == MicrostructureState.RESOLUTION_DRIFT.value).all()
+        assert (states[~late] == MicrostructureState.BASELINE.value).all()
 
 
 class TestMicrostructureRegimeEdgeCases:
@@ -480,24 +468,6 @@ class TestMicrostructureRegimeEdgeCases:
         # Should not crash, states should be assigned
         assert len(result) == 5
         assert "microstructure_state" in result.columns
-
-    def test_regime_mixed_zero_and_nan_returns(self):
-        """Test regime with mix of zero and NaN returns."""
-        df = pd.DataFrame({
-            "price_c": [50.0] * 6,
-            "volume": [100] * 6,
-            "pct_return": [0.01, 0.0, np.nan, 0.0, 0.01, np.nan],
-            "spread_pct": [0.02] * 6,
-        }, index=pd.date_range("2024-01-01", periods=6, freq="min", tz="UTC"))
-
-        result = compute_microstructure_regime(df)
-
-        # Zero return rows should be FROZEN
-        assert result.iloc[1]["microstructure_state"] == MicrostructureState.FROZEN.value
-        assert result.iloc[3]["microstructure_state"] == MicrostructureState.FROZEN.value
-        # Non-zero, non-NaN rows should not be FROZEN
-        assert result.iloc[0]["microstructure_state"] != MicrostructureState.FROZEN.value
-        assert result.iloc[4]["microstructure_state"] != MicrostructureState.FROZEN.value
 
 
 class TestLifecycleEdgeCases:

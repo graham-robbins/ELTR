@@ -234,9 +234,6 @@ class BatchedResearchPipeline:
         tables_dir = self.output_dir / "tables"
         tables_dir.mkdir(parents=True, exist_ok=True)
 
-        # Clear any existing batch output files for fresh run
-        self._clear_batch_outputs(tables_dir)
-
         # STAGE 1: Ingestion (once)
         self.logger.info("[INGESTION] Starting...")
         dataset = self.ingestion_stage.run()
@@ -273,6 +270,8 @@ class BatchedResearchPipeline:
         # Accumulators for aggregated results
         all_microstructure_summaries = []
         all_trajectory_results = []
+        contract_rows = []
+        exporter = MetricsExporter(self.config)
         processed_dataset = MarketDataset(metadata=cleaned_dataset.metadata.copy())
 
         # STAGE 3-5: Process each batch
@@ -300,9 +299,7 @@ class BatchedResearchPipeline:
             traj_results = self.event_trajectory_stage.run(featured_batch)
             all_trajectory_results.append(traj_results)
 
-            # Export batch metrics (append mode)
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Exporting batch metrics...")
-            self._export_batch_metrics(featured_batch, tables_dir, is_first_batch=(batch_idx == 0))
+            contract_rows.extend(exporter.contract_row(c) for c in featured_batch)
 
             # Add processed contracts to final dataset
             for contract in featured_batch:
@@ -317,6 +314,7 @@ class BatchedResearchPipeline:
 
         # Aggregate results
         self.results["dataset"] = processed_dataset
+        self.results["contract_summary"] = pd.DataFrame(contract_rows)
 
         # Merge microstructure summaries
         if all_microstructure_summaries:
@@ -353,91 +351,25 @@ class BatchedResearchPipeline:
 
         return self.results
 
-    def _clear_batch_outputs(self, tables_dir: Path) -> None:
-        """Clear existing batch output files for fresh run."""
-        batch_files = [
-            "contract_summary_extended.csv",
-            "microstructure_summary.csv",
-        ]
-        for filename in batch_files:
-            filepath = tables_dir / filename
-            if filepath.exists():
-                filepath.unlink()
-                self.logger.debug(f"Cleared existing {filename}")
-
-    def _export_batch_metrics(
-        self,
-        batch_dataset: MarketDataset,
-        output_dir: Path,
-        is_first_batch: bool,
-    ) -> None:
-        """Export batch metrics in append mode."""
-
-        exporter = MetricsExporter(self.config)
-
-        # Contract summary - compute and append
-        rows = []
-        for contract in batch_dataset:
-            metrics = exporter.compute_contract_metrics(contract)
-            row = {
-                "contract_id": metrics.contract_id,
-                "category": metrics.category,
-                "n_observations": metrics.n_observations,
-                "duration_hours": metrics.duration_hours,
-                "avg_spread": metrics.avg_spread,
-                "avg_spread_pct": metrics.avg_spread_pct,
-                "avg_volume": metrics.avg_volume,
-                "total_volume": metrics.total_volume,
-                "avg_volatility": metrics.avg_volatility,
-                "max_volatility": metrics.max_volatility,
-                "avg_depth_resilience": metrics.avg_depth_resilience,
-                "spread_collapse_slope": metrics.spread_collapse_slope,
-                "liquidity_resilience": metrics.liquidity_resilience,
-                "burst_intensity": metrics.burst_intensity,
-                "regime_entropy": metrics.regime_entropy,
-                "dominant_regime": metrics.dominant_regime,
-            }
-            for regime, prop in metrics.regime_proportions.items():
-                row[f"regime_pct_{regime}"] = prop * 100
-            for lc_metric, value in metrics.lifecycle_metrics.items():
-                row[f"lifecycle_{lc_metric}"] = value
-            rows.append(row)
-
-        if rows:
-            df = pd.DataFrame(rows)
-            output_path = output_dir / "contract_summary_extended.csv"
-
-            # Write header only for first batch, append for subsequent
-            if is_first_batch or not output_path.exists():
-                df.to_csv(output_path, index=False, mode="w")
-            else:
-                df.to_csv(output_path, index=False, mode="a", header=False)
-
     def _finalize_exports(self, tables_dir: Path) -> None:
-        """Finalize exports with category summaries and transitions."""
+        """Write the contract, category, lifecycle and transition tables."""
 
         exporter = MetricsExporter(self.config)
         dataset = self.results.get("dataset")
+        n_bins = self.config.time_binning.n_bins
+
+        contract_summary = self.results["contract_summary"]
+        contract_summary.to_csv(tables_dir / "contract_summary_extended.csv", index=False)
+        exporter.category_summary(contract_summary, tables_dir / "category_summary_extended.csv")
 
         if dataset:
-            # Category summary
-            exporter.export_category_summary(
-                dataset,
-                tables_dir / "category_summary_extended.csv",
-            )
-
-            # Lifecycle binned
             exporter.export_lifecycle_binned(
-                dataset,
-                n_bins=50,
-                output_path=tables_dir / "lifecycle_binned_metrics.csv",
+                dataset, tables_dir / "lifecycle_binned_metrics.csv", n_bins=n_bins
             )
-
-            # Regime transitions
-            exporter.export_regime_transitions(
-                dataset,
-                tables_dir / "regime_transitions.csv",
+            exporter.export_lifecycle_states(
+                dataset, tables_dir / "lifecycle_state_counts.csv", n_bins=n_bins
             )
+            exporter.export_regime_transitions(dataset, tables_dir / "regime_transitions.csv")
 
         # Microstructure summary
         if "microstructure_summary" in self.results:
@@ -465,6 +397,7 @@ class BatchedResearchPipeline:
             "contract_summary": tables_dir / "contract_summary_extended.csv",
             "category_summary": tables_dir / "category_summary_extended.csv",
             "lifecycle_binned": tables_dir / "lifecycle_binned_metrics.csv",
+            "lifecycle_states": tables_dir / "lifecycle_state_counts.csv",
             "regime_transitions": tables_dir / "regime_transitions.csv",
             "microstructure_summary": tables_dir / "microstructure_summary.csv",
             "cleaning_stats": tables_dir / "cleaning_stats.csv",

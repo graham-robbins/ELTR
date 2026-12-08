@@ -2,14 +2,20 @@
 Microstructure state classification.
 
 Definitions:
-    Microstructure States (Section 3.2, classification hierarchy per Section 3.3):
-        FROZEN: v_t = 0 OR v_t < θ_F * v̄_t, θ_F = 0.10 (Eq. 8); r_t = 0 is also
-            classified as FROZEN.
+    Inputs (Section 3.1): midprice returns r_t (Eq. 4), rolling volume mean
+    v̄_t and rolling volatility σ̂_t = mean(|r|) over W = 20 minutes (Eq. 5),
+    volume surprise z^v_t (Eq. 6), relative spread s̃_t (Eq. 3) and lifecycle
+    position ℓ_t (Eq. 1).
+
+    Microstructure States (Section 3.2):
+        FROZEN: v_t = 0 OR v_t < θ_F * v̄_t, θ_F = 0.10 (Eq. 8)
             No meaningful trading activity; price discovery stalled.
-        VOLATILITY_BURST: |r_t| > κσ_t AND v_t > λv̄_t, κ = 2.5, λ = 1.5 (Eq. 12)
+        VOLATILITY_BURST: |r_t| > κσ̂_t AND v_t > λv̄_t, κ = 2.5, λ = 1.5 (Eq. 12)
             Sharp price movement with elevated volume; information shock.
-        RESOLUTION_DRIFT: ℓ_t > 0.90 AND spread < max(5th pctl, 0.05)
-                          AND volume < 25th pctl AND volatility < 25th pctl (Eq. 13)
+        RESOLUTION_DRIFT: ℓ_t > 0.90 AND s̃_t <= max(q_0.05(s̃), 0.05)
+                          AND v_t <= q_0.25(v) AND σ̂_t <= q_0.25(σ̂) (Eq. 13)
+            Quantiles are taken per contract over minutes with v_t > 0, the
+            only minutes that can reach this state.
             Late-stage quiet trading as uncertainty collapses near resolution.
         ACTIVE_INFORMATION: z^v_t > θ_A, θ_A = 1.5 (Eq. 11)
             Elevated trading activity consistent with information arrival.
@@ -72,7 +78,6 @@ def compute_microstructure_regime(
             FROZEN > VOLATILITY_BURST > RESOLUTION_DRIFT > ACTIVE_INFORMATION > THIN > BASELINE
 
         FROZEN is evaluated last but has highest priority (overwrites all).
-        FROZEN condition: v_t = 0 OR v_t < θ_F * v̄_t (Eq. 8), OR r_t = 0
         See module docstring for threshold definitions and equation references.
 
     Parameters
@@ -103,7 +108,8 @@ def compute_microstructure_regime(
     Returns
     -------
     pd.DataFrame
-        DataFrame with microstructure_state column.
+        DataFrame with microstructure_state, microstructure_state_name,
+        regime_transition and rolling_volatility (σ̂_t) columns.
     """
     df = df.copy()
     states = pd.Series(MicrostructureState.BASELINE.value, index=df.index)
@@ -116,6 +122,7 @@ def compute_microstructure_regime(
         raw_rolling_volatility = df["pct_return"].abs().rolling(
             window=rolling_window, min_periods=3
         ).mean()
+        df["rolling_volatility"] = raw_rolling_volatility
 
     if "volume" in df.columns:
         raw_rolling_volume = df["volume"].rolling(
@@ -147,29 +154,26 @@ def compute_microstructure_regime(
         active_info_mask = active_volume_mask & (states == MicrostructureState.BASELINE.value)
         states[active_info_mask] = MicrostructureState.ACTIVE_INFORMATION.value
 
-    # Resolution drift (Section 3.2, Eq. 13)
+    # Resolution drift (Section 3.2, Eq. 13). Zero-volume minutes are FROZEN,
+    # so the quantiles are taken over the minutes with positive volume.
     if "lifecycle_ratio" in df.columns:
-        lifecycle_mask = df["lifecycle_ratio"] > resolution_lifecycle_threshold
-
-        spread_ok = pd.Series(True, index=df.index)
-        volume_ok = pd.Series(True, index=df.index)
-        volatility_ok = pd.Series(True, index=df.index)
+        traded = df["volume"] > 0 if "volume" in df.columns else pd.Series(True, index=df.index)
+        resolution_mask = df["lifecycle_ratio"] > resolution_lifecycle_threshold
 
         if "spread_pct" in df.columns:
-            spread_threshold = df["spread_pct"].quantile(resolution_spread_threshold)
-            spread_ok = df["spread_pct"] < max(spread_threshold, 0.05)
+            spread_threshold = df.loc[traded, "spread_pct"].quantile(resolution_spread_threshold)
+            resolution_mask &= df["spread_pct"] <= max(spread_threshold, 0.05)
 
         if "volume" in df.columns:
-            volume_threshold = df["volume"].quantile(resolution_volume_quantile)
-            volume_ok = df["volume"] < volume_threshold
+            volume_threshold = df.loc[traded, "volume"].quantile(resolution_volume_quantile)
+            resolution_mask &= df["volume"] <= volume_threshold
 
         if raw_rolling_volatility is not None:
-            vol_threshold = raw_rolling_volatility.quantile(resolution_volatility_quantile)
-            volatility_ok = raw_rolling_volatility < vol_threshold
+            vol_threshold = raw_rolling_volatility[traded].quantile(resolution_volatility_quantile)
+            resolution_mask &= raw_rolling_volatility <= vol_threshold
 
-        resolution_mask = lifecycle_mask & spread_ok & volume_ok & volatility_ok
         # Priority: only assign if not already VOLATILITY_BURST (Section 3.3)
-        resolution_mask = resolution_mask & (states != MicrostructureState.VOLATILITY_BURST.value)
+        resolution_mask &= states != MicrostructureState.VOLATILITY_BURST.value
         states[resolution_mask] = MicrostructureState.RESOLUTION_DRIFT.value
 
     # Thin market (Section 3.2, Eq. 9)
@@ -178,18 +182,10 @@ def compute_microstructure_regime(
         thin_mask = thin_mask & (states == MicrostructureState.BASELINE.value)
         states[thin_mask] = MicrostructureState.THIN.value
 
-    # Frozen market: v_t = 0 OR v_t < θ_F * v̄_t (Eq. 8), OR r_t = 0
-    frozen_mask = pd.Series(False, index=df.index)
-
-    if "volume" in df.columns:
-        vol_ma = df["volume"].rolling(window=rolling_window, min_periods=1).mean()
-        frozen_mask = frozen_mask | (df["volume"] < (vol_ma * frozen_volume_threshold))
-        frozen_mask = frozen_mask | (df["volume"] == 0)
-
-    if "pct_return" in df.columns:
-        frozen_mask = frozen_mask | (df["pct_return"] == 0)
-
-    states[frozen_mask] = MicrostructureState.FROZEN.value
+    # Frozen market: v_t = 0 OR v_t < θ_F * v̄_t (Eq. 8)
+    if raw_rolling_volume is not None:
+        frozen_mask = (df["volume"] == 0) | (df["volume"] < raw_rolling_volume * frozen_volume_threshold)
+        states[frozen_mask] = MicrostructureState.FROZEN.value
 
     df["microstructure_state"] = states
     df["microstructure_state_name"] = df["microstructure_state"].map({

@@ -402,23 +402,6 @@ class TestMicrostructureRegimeFeatures:
         # Row with zero volume should be FROZEN
         assert result.iloc[1]["microstructure_state"] == MicrostructureState.FROZEN.value
 
-    def test_frozen_state_zero_return(self):
-        """Test that zero return triggers FROZEN state."""
-        extractor = MicrostructureRegimeFeatures()
-
-        # Create data with zero return
-        df = pd.DataFrame({
-            "price_c": [50.0, 50.0, 50.0, 50.0, 50.0],  # No price change
-            "volume": [100, 100, 100, 100, 100],
-            "pct_return": [0.0, 0.0, 0.0, 0.0, 0.0],  # All zero returns
-            "spread_pct": [0.02, 0.02, 0.02, 0.02, 0.02],
-        }, index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"))
-
-        result = extractor.extract(df)
-
-        # All rows should be FROZEN due to zero returns
-        assert (result["microstructure_state"] == MicrostructureState.FROZEN.value).all()
-
     def test_frozen_state_low_volume(self):
         """Test that low volume relative to moving average triggers FROZEN state."""
         extractor = MicrostructureRegimeFeatures(

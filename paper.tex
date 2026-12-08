@@ -19,6 +19,7 @@
 \usepackage{xcolor}
 \usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
 \usepackage{parskip}
+\graphicspath{{exhibits/}}
 
 % ============================================================
 % FORMATTING
@@ -94,9 +95,9 @@ Kalshi operates a continuous limit order book. At any point in time, traders may
 
 \subsection{Data}
 
-We use high-frequency order book data from Kalshi prediction market contracts spanning multiple event categories. The dataset contains time-stamped observations of best bid and ask prices, quoted depth, executed volume, and contract-level metadata. Observations are sampled at regular intraday intervals over each contract's active trading period, from listing until resolution.
+We use one-minute market data from Kalshi prediction market contracts spanning multiple event categories. Each record covers one minute and reports the closing best bid and ask, executed volume, the number of trades, and the open, high, low and close trade prices; contract-level metadata include the category, listing time, settlement status and settlement rule. The data contain no record for some minutes. We place each contract on a regular one-minute grid from its first to its last record, carrying the last bid and ask forward and setting volume to zero for minutes without a record, which we treat as minutes without trades. Of the 9.55 million one-minute observations in the final sample, 2.20 million are recorded minutes and 7.36 million (77.0\%) are such carried-forward minutes. Because they have zero volume, all carried-forward minutes are classified as Frozen in Section~3; among the recorded minutes, 74.7\% are also Frozen.
 
-The sample includes contracts that fully resolve within the observation window and for which complete order book histories are available. Contracts with missing resolution times, incomplete quote histories, or extremely sparse trading activity are excluded to ensure consistent measurement of microstructure dynamics across lifecycle stages.
+The data cover 272 contracts, all of which had settled when the data were collected. We exclude the 21 contracts with fewer than 50 one-minute records, leaving 251 contracts.
 
 The final sample comprises contracts from five categories: sports, politics, economics, weather, and culture, and includes several million order book observations in total. Table~\ref{tab:summary} reports summary statistics by category, highlighting substantial heterogeneity in trading activity and liquidity across contract types.
 
@@ -106,44 +107,39 @@ The final sample comprises contracts from five categories: sports, politics, eco
 \label{tab:summary}
 \small
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{lrrrrrrr}
-\toprule
-Category & Contracts & Observations & Spread (¢) & Spread (\%) & Volume & Volatility & Duration (hrs) \\
-\midrule
-Sports    & 120 & 978{,}543   & 6.65 & 14.3 & 1{,}577.29 & 0.00729 & 88.4 \\
-Economics & 49  & 3{,}382{,}530 & 6.82 & 40.8 & 85.10    & 0.00466 & 1{,}179.9 \\
-Politics  & 32  & 3{,}600{,}136 & 1.91 & 21.0 & 66.60    & 0.00272 & 829.3 \\
-Weather   & 29  & 337{,}805   & 6.63 & 64.5 & 69.06    & 0.03634 & 38.0 \\
-Culture   & 21  & 1{,}255{,}569 & 8.78 & 30.7 & 12.74    & 0.00849 & 1{,}127.1 \\
-\bottomrule
-\end{tabular}%
+\input{exhibits/T01_summary_statistics}%
 }
+\par\smallskip
+\begin{minipage}{\textwidth}
+\footnotesize
+\textit{Notes:} Observations are one-minute observations. Spread (in cents and as a fraction of the midprice), volume (contracts per minute) and volatility (the rolling volatility $\hat{\sigma}_t$ of Eq.~(5)) are first averaged over each contract's observations and then across the category's contracts. Duration is the median time from a contract's first to its last record.
+\end{minipage}
 \end{table}
 
 
 
 \noindent
-Table~\ref{tab:summary} reports summary statistics by contract category. The sample includes 251 contracts spanning sports, economics, politics, weather, and culture, comprising over 9.5 million order book observations. Trading activity and liquidity conditions vary substantially across categories. Politics contracts account for the largest share of observations, while sports contracts exhibit the highest average trading volume. Economics and culture contracts tend to have much longer durations and lower per-minute activity. Bid--ask spreads are widest, in relative terms, for weather and economics contracts, reflecting both mechanical price bounds and lower liquidity. Median contract duration ranges from under two days for weather contracts to over 1,000 hours for economics and culture contracts. These differences motivate lifecycle normalization and category-level comparisons in the analysis that follows.
+Table~\ref{tab:summary} reports summary statistics by contract category. The sample includes 251 contracts spanning sports, economics, politics, weather, and culture, comprising over 9.5 million order book observations. Trading activity and liquidity conditions vary substantially across categories. Politics contracts account for the largest share of observations, while sports contracts exhibit the highest average trading volume. Economics and culture contracts tend to have much longer durations, and culture contracts have the lowest per-minute volume. Bid--ask spreads are widest, in relative terms, for weather and economics contracts, reflecting both mechanical price bounds and lower liquidity. Median contract duration ranges from under two days for weather contracts to over 1,000 hours for economics and culture contracts. These differences motivate lifecycle normalization and category-level comparisons in the analysis that follows.
 
 \subsection{Lifecycle Normalization}
 
 Contracts in prediction markets vary substantially in their calendar duration, ranging from a few hours to several months. As a result, raw clock time is not a meaningful unit for comparing trading behavior across contracts: an hour before resolution represents a qualitatively different informational and strategic environment for a short-horizon weather contract than for a long-horizon economic contract. To enable coherent aggregation and comparison across heterogeneous contracts, we normalize each contract's trading history by its position in the contract lifecycle.
 
-For each contract, let $t_{\text{list}}$ denote the listing time and $t_{\text{res}}$ denote the resolution time. For any observation at time $t \in [t_{\text{list}}, t_{\text{res}}]$, we define the \emph{lifecycle ratio} as
+For each contract, let $t_{\text{list}}$ and $t_{\text{res}}$ denote the times of its first and last one-minute records. The first record coincides with the listed open time for the median contract. We do not use the expiration time in Kalshi's metadata, because it is a contractual latest date that falls a median of 333 hours (about two weeks) after a contract's last record; trading ends at settlement, so the last record marks resolution. For any observation at time $t \in [t_{\text{list}}, t_{\text{res}}]$, we define the \emph{lifecycle ratio} as
 \begin{equation}
 \ell_t \;\equiv\; \frac{t - t_{\text{list}}}{t_{\text{res}} - t_{\text{list}}}, \qquad \ell_t \in [0,1].
 \end{equation}
-By construction, $\ell_t = 0$ corresponds to contract listing and $\ell_t = 1$ corresponds to resolution. Observations after resolution are excluded from the analysis.
+By construction, $\ell_t = 0$ corresponds to contract listing and $\ell_t = 1$ corresponds to resolution, and no observation falls after resolution.
 
 This normalization preserves the temporal ordering of market activity within each contract while rendering observations comparable across contracts with widely differing horizons. In effect, $\ell_t$ serves as a common time index that aligns contracts by informational maturity rather than by calendar date. This allows us to aggregate microstructure variables, such as bid--ask spreads, trading volume, and short-horizon price volatility, across contracts and categories as functions of lifecycle position.
 
-For empirical analysis, we discretize the lifecycle into bins defined by fixed percentiles of contract duration and apply these bins consistently throughout the paper. Unless otherwise noted, lifecycle bins are constructed uniformly across contracts and categories. This discretization facilitates nonparametric visualization and comparison of liquidity, trading intensity, and regime behavior as contracts approach resolution.
+For empirical analysis, we divide the lifecycle into 50 equal-width bins, each covering 2\% of a contract's duration, and apply these bins consistently throughout the paper and across contracts and categories. This discretization facilitates nonparametric visualization and comparison of liquidity, trading intensity, and regime behavior as contracts approach resolution.
 
 \subsection{Constructed Microstructure Measures}
 
-From the high-frequency order book data, we construct a set of standard microstructure measures that summarize liquidity conditions, trading activity, and short-horizon price adjustment. These include bid--ask spreads, traded volume, measures of short-horizon price volatility, and depth-based proxies for liquidity. All measures are computed at the observation frequency and are aligned with the lifecycle normalization described above.
+From the high-frequency order book data, we construct a set of standard microstructure measures that summarize liquidity conditions, trading activity, and short-horizon price adjustment. These include bid--ask spreads, traded volume, and measures of short-horizon price volatility. All measures are computed at the observation frequency and are aligned with the lifecycle normalization described above.
 
-In addition to baseline liquidity and activity measures, we construct indicators designed to capture abrupt changes in market conditions. These include measures of volatility bursts, characterized by unusually large price movements relative to recent history, and metrics capturing rapid spread dislocations. Such measures are intended to identify episodes of concentrated information arrival or sudden shifts in trading behavior that are not well summarized by averages.
+In addition to baseline liquidity and activity measures, we construct indicators designed to capture abrupt changes in market conditions. These include measures of volatility bursts, characterized by unusually large price movements relative to recent history, and of volume surprises relative to recent trading. Such measures are intended to identify episodes of concentrated information arrival or sudden shifts in trading behavior that are not well summarized by averages.
 
 All measures are computed directly from observed prices, quotes, and trades and do not rely on parametric estimation, filtering, or latent-state inference. This design choice reflects our emphasis on characterizing realized trading behavior rather than modeling underlying beliefs or equilibrium price formation. Formal definitions of these measures are provided in Section~3, where they are used to construct discrete microstructure regimes.
 
@@ -193,7 +189,7 @@ We intentionally use $\hat{\sigma}_t$, based on absolute returns rather than squ
 \begin{equation}
 z^v_t \;\equiv\; \frac{v_t - \bar{v}_t}{\hat{s}^v_t},
 \end{equation}
-where $\hat{s}^v_t$ is the rolling standard deviation of volume over the same window $W$, computed with a small-sample safeguard (a variance floor to ensure numerical stability). Intuitively, $z^v_t$ measures how many standard deviations current trading volume lies above its recent baseline.
+where $\hat{s}^v_t$ is the rolling standard deviation of volume over the same window $W$; $z^v_t$ is set to zero when $\hat{s}^v_t$ is zero, as when volume has been constant over the window. Intuitively, $z^v_t$ measures how many standard deviations current trading volume lies above its recent baseline.
 
 \paragraph{Lifecycle position.} Finally, let $\ell_t \in [0,1]$ denote the normalized lifecycle ratio defined in Section~2.3, with $\ell_t = 0$ at contract listing and $\ell_t = 1$ at resolution. This variable allows us to distinguish early-stage inactivity from late-stage mechanical convergence.
 
@@ -203,7 +199,6 @@ Each observation is assigned to one of six mutually exclusive microstructure sta
 \begin{equation}
 S_t \in \{\text{Frozen}, \text{Thin}, \text{Baseline}, \text{Active Information}, \text{Volatility Burst}, \text{Resolution Drift}\}.
 \end{equation}
-An auxiliary ``Unknown'' label is used only for missing data; it is rare and excluded from the analysis.
 
 The states are designed to capture distinct economic trading conditions:
 
@@ -232,7 +227,7 @@ An observation $t$ is classified as Frozen if executed volume is negligible rela
 \begin{equation}
 S_t = \text{Frozen} \quad \text{if} \quad v_t = 0 \;\; \text{or} \;\; v_t < \theta_F \bar{v}_t,
 \end{equation}
-where $\theta_F \in (0,1)$ is a fixed threshold (baseline $\theta_F = 0.10$). This threshold is set conservatively: a value of 0.10 means that an observation is classified as Frozen only when current volume falls below 10\% of its recent rolling average, ensuring that only near-complete inactivity triggers the Frozen classification rather than modest temporary slowdowns in trading.
+where $\theta_F \in (0,1)$ is a fixed threshold (baseline $\theta_F = 0.10$). Every minute with zero volume, including every carried-forward minute (Section~2.2), is therefore Frozen. This threshold is set conservatively: a value of 0.10 means that an observation is classified as Frozen only when current volume falls below 10\% of its recent rolling average, ensuring that only near-complete inactivity triggers the Frozen classification rather than modest temporary slowdowns in trading.
 
 \statepart{Rationale}
 A relative volume criterion ensures that ``Frozen'' is comparable across contracts with vastly different typical activity levels.
@@ -318,14 +313,14 @@ Large price changes can arise mechanically in illiquid markets. Requiring elevat
 \statename{State 6: Resolution Drift}
 
 \statepart{Economic meaning}
-In late lifecycle stages, markets often become quiet as prices mechanically converge toward 0 or 1 and remaining uncertainty collapses. This behavior is distinct from early-stage inactivity.
+In late lifecycle stages, markets may become quiet as prices mechanically converge toward 0 or 1 and remaining uncertainty collapses. This behavior is distinct from early-stage inactivity.
 
 \statepart{Definition}
 An observation $t$ is classified as Resolution Drift if
 \begin{equation}
-S_t = \text{Resolution Drift} \quad \text{if} \quad \ell_t > \ell^\star, \; \tilde{s}_t < \tilde{s}^\star, \; v_t < v^\star, \; \hat{\sigma}_t < \sigma^\star,
+S_t = \text{Resolution Drift} \quad \text{if} \quad \ell_t > \ell^\star, \; \tilde{s}_t \le \tilde{s}^\star, \; v_t \le v^\star, \; \hat{\sigma}_t \le \sigma^\star,
 \end{equation}
-with $\ell^\star = 0.90$. Thresholds $\tilde{s}^\star$, $v^\star$, and $\sigma^\star$ are set using empirical quantiles (baseline: 5th percentile for spreads and 25th percentiles for volume and volatility), subject to mild floor constraints.
+with $\ell^\star = 0.90$. The thresholds are quantiles computed for each contract over its minutes with positive volume, since zero-volume minutes are Frozen and cannot enter this state: $\tilde{s}^\star$ is the larger of the 5th percentile of $\tilde{s}_t$ and 0.05, and $v^\star$ and $\sigma^\star$ are the 25th percentiles of $v_t$ and $\hat{\sigma}_t$. The inequalities are weak because volume is an integer and $\hat{\sigma}_t$ is often exactly zero, so many minutes sit at these quantiles.
 
 \statepart{Interpretation}
 This state captures a ``quiet endgame'': not dead markets, but markets whose remaining uncertainty is small and whose price discovery becomes mechanically constrained.
@@ -411,7 +406,7 @@ First, classification thresholds are fixed ex ante. With the exception of the Re
 
 Second, rolling baselines play a central role in the construction of information-related states. Absolute trading volume and volatility levels differ by orders of magnitude across contracts; identifying information-driven episodes, therefore, requires measuring activity relative to a contract's own recent history. Rolling benchmarks convert heterogeneous raw series into comparable ``surprise'' indicators that are meaningful across markets with vastly different levels of baseline activity.
 
-Across a wide range of specifications varying both the rolling window length $W$ and the threshold values used in classification, the qualitative regime patterns (particularly the dominance of frozen states and the transience of information-driven regimes) remain stable.
+Varying one parameter at a time ($\theta_F \in \{0.05, 0.15\}$, $\theta_T \in \{0.075, 0.225\}$, $\theta_A \in \{1.0, 2.0\}$, $\kappa \in \{1.5, 3.5\}$ and $W \in \{10, 30\}$), the Frozen share stays between 93.8\% and 94.5\% of observations, and the combined share of Active Information and Volatility Burst ranges from 2.0\% to 2.6\%. Resampling contracts with replacement (1{,}000 bootstrap draws) gives a 95\% interval of 92.9\% to 95.1\% for the Frozen share.
 
 
 % ------------------------------------------------------------
@@ -430,22 +425,22 @@ All results are reported in lifecycle-normalized time, enabling aggregation and 
 
 We begin by examining how core microstructure variables evolve as contracts progress from listing to resolution.
 
-Figure~\ref{fig:lifecycle_microstructure} plots bid--ask spreads, executed trading volume, and short-horizon price volatility as functions of lifecycle position~$\ell$, aggregated across all contracts using lifecycle-normalized time. Bid--ask spreads are summarized using the median, while volume and volatility are summarized using the 75th percentile (p75) to characterize trading intensity conditional on activity. Category-level disaggregation is provided in Appendix~C.
+Figure~\ref{fig:lifecycle_microstructure} plots bid--ask spreads, executed trading volume, and short-horizon price volatility as functions of lifecycle position~$\ell$, aggregated across all contracts using lifecycle-normalized time. For each contract and lifecycle bin we take the median of the one-minute values. Bid--ask spreads are then summarized by the median across contracts, while volume and volatility are summarized by the 75th percentile (p75) across contracts, which tracks the more active contracts. Category-level disaggregation is provided in Appendix~C.
 
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.805\textwidth]{F01_lifecycle_spread_volume_volatility.png}
-\caption{Lifecycle evolution of bid--ask spreads, trading volume, and short-horizon volatility. The figure plots median bid--ask spreads (Panel~A), 75th-percentile trading volume (Panel~B), and 75th-percentile volatility (Panel~C) as functions of lifecycle position~$\ell$. All variables are aggregated across contracts using lifecycle-normalized time.}
+\caption{Lifecycle evolution of bid--ask spreads, trading volume, and short-horizon volatility. For each contract and each of 50 lifecycle bins we take the median of the one-minute values; the figure plots the median across contracts of these bin medians for the bid--ask spread (Panel~A), and their 75th percentile for volume (Panel~B) and for the rolling volatility $\hat{\sigma}_t$ of Eq.~(5) (Panel~C), as functions of lifecycle position~$\ell$. Panels~B and~C use a symmetric logarithmic scale that is linear near zero.}
 \label{fig:lifecycle_microstructure}
 \end{figure}
 
 Two systematic patterns emerge.
 
-First, bid--ask spreads compress monotonically over the contract lifecycle. Early in the lifecycle, spreads are wide and highly variable, reflecting sparse participation and limited coordination among traders. As~$\ell$ increases, spreads decline steadily, reaching their narrowest levels near resolution. This pattern holds across all contract categories, although both the level and rate of compression vary substantially.
+First, bid--ask spreads compress monotonically over the contract lifecycle. Early in the lifecycle, spreads are wide, reflecting sparse participation and limited coordination among traders: the median is 10 cents in the first bin. As~$\ell$ increases, spreads decline steadily and reach the one-cent minimum tick by the middle of the lifecycle, where they remain until resolution. This pattern holds across all contract categories, although both the level and rate of compression vary substantially.
 
 Second, trading activity is strongly concentrated in time. For much of the contract lifecycle, even relatively active contracts exhibit low levels of trading. Trading intensity increases sharply only in late-stage intervals, concentrating into narrow windows that frequently coincide with discrete information arrivals or the approach of resolution.
 
-Short-horizon price volatility exhibits a similar episodic structure. Conditional on trading activity, price movements are modest during early lifecycle stages and increase sharply during periods of elevated trading intensity. Volatility then declines again near resolution as remaining uncertainty collapses mechanically.
+Short-horizon price volatility is also episodic. The 75th percentile of $\hat{\sigma}_t$ is zero over much of the lifecycle, because the midprice of most contracts does not move within most 20-minute windows, and of order $10^{-3}$ between roughly $\ell = 0.1$ and $\ell = 0.55$. It rises by more than an order of magnitude in the final tenth of the lifecycle, so volatility, like volume, is highest immediately before resolution.
 
 Taken together, these results indicate that prediction markets do not continuously incorporate information over time. Instead, liquidity provision and price adjustment occur episodically, conditioned on both discrete information events and proximity to contract resolution.
 
@@ -460,20 +455,20 @@ Figure~\ref{fig:state_distribution_lifecycle} reports the fraction of observatio
 
 \begin{figure}[H]
 \centering
-\includegraphics[width=0.92\textwidth]{F02_state_distribution_over_lifecycle(2).png}
-\caption{Distribution of microstructure states over the lifecycle. The figure plots the fraction of observations classified into each microstructure state as a function of lifecycle position~$\ell$, aggregated across all contracts. Fractions sum to one within each lifecycle bin.}
+\includegraphics[width=0.92\textwidth]{F02_state_distribution_over_lifecycle.png}
+\caption{Distribution of microstructure states over the lifecycle. The figure plots the fraction of observations classified into each microstructure state in each of 50 lifecycle bins, pooling observations across all contracts. Fractions sum to one within each lifecycle bin. The dashed line marks $\ell^\star = 0.9$, after which Resolution Drift can occur.}
 \label{fig:state_distribution_lifecycle}
 \end{figure}
 
-The dominant feature across the lifecycle is the prevalence of the Frozen state. For the majority of a contract's lifetime, markets exhibit negligible trading activity and effectively stalled price discovery.
+The dominant feature across the lifecycle is the prevalence of the Frozen state, which accounts for 94.2\% of all observations: 98.3\% in the first tenth of the lifecycle and 83.3\% in the last. For the majority of a contract's lifetime, markets exhibit negligible trading activity and effectively stalled price discovery.
 
-The Thin and Baseline states occupy more modest shares of the lifecycle, appearing primarily in early and mid-stage intervals. These regimes reflect limited but nonzero trading under relatively poor liquidity conditions, consistent with gradual participation buildup prior to major information events.
+The Thin and Baseline states are rare early in the lifecycle and grow toward resolution: together they account for 0.8\% of observations in the first tenth of the lifecycle and 11.8\% in the last. These regimes reflect nonzero trading without unusual activity, and their growth is consistent with participation building up as resolution approaches.
 
-Information-driven regimes are rare and sharply localized in time. Active Information and Volatility Burst states occur infrequently and are concentrated in narrow lifecycle windows. Their incidence increases modestly as contracts approach resolution but remains small in absolute terms, indicating that periods of intensive information processing are brief rather than persistent.
+Information-driven regimes are rare. Active Information and Volatility Burst together account for 2.2\% of observations. Their incidence rises from 0.9\% in the first tenth of the lifecycle to 4.3\% in the last but remains small in absolute terms, indicating that periods of intensive information processing are brief rather than persistent.
 
-A distinct late-stage regime emerges near resolution. In the final portion of the lifecycle, markets transition into Resolution Drift, characterized by low volatility, compressed spreads, and declining trading volume. This regime is economically distinct from early-stage inactivity: rather than reflecting informational stagnation, it arises from mechanical convergence as outcome uncertainty collapses.
+Resolution Drift, which can occur only after $\ell^\star = 0.9$, is rare: it accounts for 0.6\% of observations in the final tenth of the lifecycle and 0.06\% overall. Quiet late-stage trading in the sense of Eq.~(13) is therefore not a prominent regime in this sample. The late lifecycle is instead characterized by a falling Frozen share and rising Baseline and Active Information shares.
 
-These patterns are broadly consistent across contract categories, although the relative prevalence of states varies. Sports and weather contracts exhibit more frequent information-driven regimes, while economics and culture contracts spend larger fractions of their lifetimes in Frozen states.
+The relative prevalence of states varies across contract categories. Sports contracts are the main exception to the dominance of Frozen: 79.6\% of their observations are Frozen and 4.7\% are in information-driven states, against 94.6\% to 97.3\% and 1.5\% to 2.3\% in the other categories. Culture contracts are the most inactive (97.3\% Frozen), and weather contracts have the highest Volatility Burst share (0.9\%).
 
 % ------------------------------------------------------------
 % 4.3 Regime Persistence and Transition Dynamics
@@ -487,17 +482,17 @@ Figure~\ref{fig:transition_matrix} reports the estimated transition matrix poole
 \begin{figure}[H]
 \centering
 \includegraphics[width=0.8625\textwidth]{F03_regime_transition_matrix.png}
-\caption{Regime transition matrix. Each row corresponds to the current state and each column to the subsequent state. Entries report empirical transition probabilities pooled across contracts.}
+\caption{Regime transition matrix. Each row corresponds to the current state and each column to the subsequent state. Entries report empirical transition probabilities (Eq.~(17)) pooled across contracts.}
 \label{fig:transition_matrix}
 \end{figure}
 
-The most salient feature of the matrix is the strong persistence of inactive regimes. Observations classified as Frozen exhibit a very high probability of remaining Frozen in the subsequent interval, indicating that inactivity is not transient noise but a highly persistent market condition over much of the contract lifecycle. Thin trading also displays substantial persistence, though with a greater likelihood of reverting to Frozen states than transitioning toward more active regimes.
+The most salient feature of the matrix is the strong persistence of inactive regimes. Observations classified as Frozen remain Frozen in the subsequent interval with probability 0.96, indicating that inactivity is not transient noise but a highly persistent market condition over much of the contract lifecycle. Thin trading also displays substantial persistence (0.29), though it is more likely to revert to Frozen (0.62) than to move toward more active regimes.
 
-Transitions into information-driven regimes are rare and typically short-lived. When markets enter Active Information or Volatility Burst states, self-transition probabilities are low, and observations revert quickly, most often back to Frozen or Thin states, rather than progressing smoothly into sustained Baseline trading conditions. This pattern reinforces the episodic nature of information incorporation documented in Sections~4.1 and~4.2.
+Transitions into information-driven regimes are rare and typically short-lived. Once in Active Information or Volatility Burst, the probability of remaining there is 0.07, and observations revert quickly, most often to Frozen (0.77 and 0.71) and otherwise mainly to Baseline (0.13 in both cases); transitions to Thin are rare (0.02 to 0.03). This pattern reinforces the episodic nature of information incorporation documented in Sections~4.1 and~4.2.
 
-Resolution Drift exhibits a distinct transition profile. Once entered, this regime displays moderate persistence, consistent with mechanical constraints imposed by diminishing outcome uncertainty as contracts approach settlement. Importantly, Resolution Drift is rarely entered from information-driven regimes, underscoring its economic distinction from both early-stage inactivity and transient information shocks.
+Resolution Drift is not persistent: its self-transition probability is 0.06, and 78\% of Resolution Drift observations are followed by a Frozen observation. It is also rarely entered from any state, consistent with its rarity in Figure~\ref{fig:state_distribution_lifecycle}.
 
-Taken together, the transition structure confirms that prediction markets are frozen by default. Information-driven trading appears primarily as short-lived excursions away from inactivity, while late-stage convergence follows a separate mechanical path governed by contract resolution rather than ongoing information arrival.
+Taken together, the transition structure confirms that prediction markets are frozen by default. Information-driven trading appears primarily as short-lived excursions away from inactivity, and the approach to resolution raises the frequency of such excursions rather than producing a separate persistent regime.
 
 % ------------------------------------------------------------
 % 4.4 Regime Entropy and Cross-Contract Heterogeneity
@@ -515,20 +510,20 @@ Figure~\ref{fig:entropy_distribution} plots the distribution of regime entropy a
 \label{fig:entropy_distribution}
 \end{figure}
 
-The distribution is heavily right-skewed: most contracts exhibit low entropy, indicating that they spend the vast majority of their lifetimes in a small subset of regimes, most commonly the Frozen state. For these contracts, trading activity is rare and microstructure conditions are largely static.
+Entropy is low for most contracts: no contract exceeds 0.70, 83\% fall below 0.5, and the median is 0.31. A cluster of 32 contracts (13\%), mostly economics and politics contracts, has entropy below 0.05; each of them spends at least 98.6\% of its observations in the Frozen state, so trading activity is rare and microstructure conditions are largely static.
 
-A smaller subset of contracts displays substantially higher entropy. These contracts experience more frequent transitions between inactive and information-driven regimes, reflecting repeated episodes of trading activity and price adjustment rather than prolonged stagnation.
+The remaining contracts are spread broadly between 0.05 and 0.70. These contracts experience more frequent transitions between inactive and information-driven regimes, reflecting repeated episodes of trading activity and price adjustment rather than prolonged stagnation.
 
-Regime entropy varies systematically across contract categories. Sports and weather contracts tend to exhibit higher regime diversity, consistent with more frequent information arrivals and coordinated participation. In contrast, economics and culture contracts are characterized by persistently low entropy, reflecting structural inactivity rather than intermittent trading.
+Regime entropy varies systematically across contract categories. Sports and weather contracts tend to exhibit higher regime diversity (median entropy 0.43 and 0.30), consistent with more frequent information arrivals and coordinated participation. In contrast, economics, politics and culture contracts are characterized by low entropy (medians 0.12, 0.12 and 0.07), reflecting structural inactivity rather than intermittent trading.
 
-Importantly, regime entropy is not mechanically related to contract duration. Long-horizon contracts often remain highly inactive, while some short- and medium-horizon contracts display substantial regime diversity. This pattern indicates that inactivity is not simply a consequence of time-to-resolution but reflects deeper structural features of participation, attention, and coordination in prediction markets.
+Regime entropy is, however, strongly related to contract duration. The Spearman rank correlation between entropy and duration is $-0.75$ across all contracts and is negative within every category, from $-0.11$ for weather to $-0.74$ for sports. Longer-lived contracts spend a larger share of their observations Frozen, so part of the difference across categories reflects differences in contract horizon rather than in participation alone.
 
 % ------------------------------------------------------------
 % 4.5 Summary
 % ------------------------------------------------------------
 \subsection{Summary}
 
-The empirical results paint a consistent picture. Prediction markets exhibit strong lifecycle regularities in liquidity and trading activity, but these patterns are driven by discrete regime shifts rather than smooth adjustment. Markets are inactive for most of their lifetimes, punctuated by brief episodes of information-driven trading and followed by mechanical convergence near resolution.
+The empirical results paint a consistent picture. Prediction markets exhibit strong lifecycle regularities in liquidity and trading activity, but these patterns are driven by discrete regime shifts rather than smooth adjustment. Markets are inactive for most of their lifetimes, punctuated by brief episodes of information-driven trading that become more frequent as resolution approaches.
 
 These findings motivate a reinterpretation of prediction market prices: not as continuously updated forecasts, but as the outcomes of episodic information processing constrained by liquidity frictions.
 
@@ -626,7 +621,7 @@ This standardized measure captures whether current trading activity is unusually
 
 Contracts vary widely in calendar duration. To make trading behavior comparable across heterogeneous contracts, we normalize time by lifecycle position.
 
-Let $t_{\text{list}}$ denote the listing time and $t_{\text{res}}$ the resolution time. Lifecycle position is defined as
+Let $t_{\text{list}}$ and $t_{\text{res}}$ denote the times of a contract's first and last one-minute records, which mark listing and resolution. Lifecycle position is defined as
 \[
 \ell_t = \frac{t - t_{\text{list}}}{t_{\text{res}} - t_{\text{list}}}, \quad \ell_t \in [0,1].
 \]
@@ -691,21 +686,21 @@ This appendix reports category-level versions of the pooled empirical results pr
 
 Category-level analysis of lifecycle-normalized liquidity, trading activity, and short-horizon volatility reveals patterns consistent with those documented in the pooled results. All quantities are computed using the same definitions, lifecycle normalization, and aggregation procedures described in Sections~2 and~4.
 
-Median bid--ask spreads decline over the lifecycle across all contract categories, though absolute spread levels vary substantially. Sports and politics contracts exhibit tighter spreads throughout, while weather and economics contracts display wider spreads, particularly in early lifecycle stages. Despite these level differences, all categories exhibit declining spreads as contracts approach resolution.
+Median bid--ask spreads decline over the lifecycle in every contract category, though absolute spread levels vary substantially. Politics contracts have the tightest spreads throughout: the median falls from 3 cents in the first lifecycle bin to 1 cent by $\ell = 0.1$ and stays between 1 and 1.5 cents thereafter. Sports and culture contracts open with the widest spreads (medians of 17 and 13 cents in the first tenth of the lifecycle), and sports spreads compress fastest, reaching about 1 cent by the middle of the lifecycle.
 
-Trading volume concentrates in late lifecycle intervals across all categories. Extended periods of low or zero volume characterize early and mid-lifecycle stages, with sharp increases occurring only as resolution approaches. The timing and magnitude of late-stage volume increases differ across categories---sports contracts exhibit more gradual buildup, while weather contracts show particularly concentrated bursts---but the concentration of activity near resolution is common across market types.
+Trading volume, measured as in Figure~\ref{fig:lifecycle_microstructure}, is nonzero for sports contracts from about $\ell = 0.6$ and rises sharply over the final fifth of the lifecycle. In the other four categories, most contracts trade in fewer than half of the minutes in almost every lifecycle bin, so the 75th percentile of per-contract median volume is zero throughout, apart from a single bin for weather contracts; their late-lifecycle increase in trading is visible instead in the declining Frozen share near resolution described below.
 
-Short-horizon price volatility follows a similar pattern. Volatility remains low for most of the lifecycle across all categories and increases during brief intervals that coincide with elevated trading activity. Near resolution, volatility declines again as remaining outcome uncertainty collapses mechanically.
+Short-horizon volatility differs more across categories. The 75th percentile of $\hat{\sigma}_t$ rises toward resolution for sports and culture contracts. Weather contracts have nonzero volatility by this measure in 40 of the 50 lifecycle bins but none in their final tenth. For economics and politics contracts it is zero or close to zero in nearly every bin, because their midprices rarely move within a 20-minute window.
 
-These category-level patterns confirm that the lifecycle regularities documented in Section~4.1 (including spread compression, episodic trading activity, and late-stage convergence) are present across all contract categories despite substantial heterogeneity in baseline liquidity and activity levels.
+These category-level patterns confirm that spread compression is common to all categories, while the late concentration of trading and volatility documented in Section~4.1 is driven mainly by sports contracts and, for volatility, culture contracts.
 
 \subsection{Distribution of Microstructure States by Category}
 
 Category-level analysis of microstructure state distributions confirms the patterns documented in the pooled results. Using the classification framework defined in Section~3, fractions are computed within lifecycle bins and sum to one within each bin.
 
-Across all categories, the Frozen state accounts for the majority of observations throughout most of the contract lifecycle. The Thin and Baseline states occupy smaller shares and appear primarily in early and mid-lifecycle intervals. Information-driven states, including Active Information and Volatility Burst, occur infrequently and are concentrated in narrow lifecycle windows.
+In every category, the Frozen state accounts for the majority of observations in every tenth of the lifecycle, with one exception: in the final tenth of sports contracts, Frozen falls to 28.6\% and Thin and Baseline together reach 59.9\%. Outside weather, the Frozen share declines toward resolution, to between 88.6\% and 89.7\% in the final tenth for culture, economics and politics; weather contracts are 98.5\% Frozen in their final tenth. Information-driven states, including Active Information and Volatility Burst, occur infrequently in every category.
 
-While the qualitative structure of state distributions is consistent across categories, relative state frequencies vary. Sports and weather contracts exhibit higher incidences of information-driven states, while economics and culture contracts spend larger fractions of their lifetimes in Frozen states. Resolution Drift emerges near the end of the lifecycle across categories, reflecting late-stage quiet trading and mechanical convergence.
+Relative state frequencies vary across categories. Sports contracts have by far the highest incidence of information-driven states (4.7\% of observations), while culture contracts spend the largest fraction of their lifetimes in the Frozen state (97.3\%). Resolution Drift accounts for less than 1\% of final-tenth observations in every category except sports (1.5\%).
 
 These category-level distributions mirror the pooled patterns shown in Figure~\ref{fig:state_distribution_lifecycle} and confirm that the dominance of inactive regimes and the transience of information-driven regimes are not specific to any single contract type.
 
@@ -713,9 +708,9 @@ These category-level distributions mirror the pooled patterns shown in Figure~\r
 
 Category-level regime transition matrices, estimated using the same procedure described in Section~3.4, reveal consistent patterns across contract types. Each matrix summarizes empirical transition probabilities between microstructure states at the observation frequency.
 
-Across all categories, inactive regimes (particularly Frozen) exhibit high persistence. Observations classified as Frozen are most likely to remain Frozen in the subsequent interval. Thin and Baseline states also display persistence, though with higher probabilities of reverting to Frozen states than transitioning into information-driven regimes.
+Across all categories, the Frozen state is the most persistent, with self-transition probabilities between 0.89 (sports) and 0.98 (culture). Thin and Baseline states show moderate persistence (self-transition probabilities between 0.17 and 0.53) and are more likely to revert to Frozen than to move into information-driven regimes. Outside sports they revert to Frozen more often than they persist; in sports, Thin and Baseline are more likely to persist than to revert.
 
-Transitions into Active Information and Volatility Burst states are rare across categories and typically short-lived. When such states occur, observations most often revert to inactive regimes rather than progressing into sustained Baseline trading conditions. Resolution Drift exhibits moderate persistence once entered and is primarily observed in late lifecycle stages.
+Transitions into Active Information and Volatility Burst states are rare across categories and typically short-lived, with self-transition probabilities of 0.04 to 0.09. When such states occur, observations most often revert to Frozen (with probability 0.46 to 0.86), and Baseline is usually the next most common destination. Resolution Drift is not persistent in any category (self-transition probabilities of 0.03 to 0.11).
 
 These category-specific transition patterns are consistent with the pooled transition matrix reported in Section~4.3 and reinforce the characterization of prediction markets as exhibiting persistent inactivity punctuated by brief episodes of information-driven trading.
 
