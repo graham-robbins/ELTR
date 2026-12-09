@@ -1,8 +1,10 @@
 """
-Kalshi market data ingestion module.
+Loading of Kalshi one-minute contract CSVs and contract metadata.
 
-Handles loading, parsing, and standardization of Kalshi prediction market
-data from CSV files into canonical DataFrame format.
+Each CSV under ``csv_output/<Category>/`` holds one contract and
+``metadata.csv`` holds one row per contract; ``schema_mapping.json`` describes
+the columns of both. Timestamps are stored in UTC and prices stay in cents, as
+in the source files.
 """
 
 from __future__ import annotations
@@ -25,33 +27,32 @@ from src.utils.types import (
     MarketDataset,
 )
 
-# Security: Pattern for valid contract IDs (alphanumeric, underscore, hyphen only)
 VALID_CONTRACT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_\-]+$")
 
 
 def sanitize_contract_id(contract_id: str) -> str:
     """
-    Validate and sanitize contract ID to prevent path traversal attacks.
+    Reject contract IDs that are unsafe to use in a file path.
 
     Parameters
     ----------
     contract_id : str
-        Raw contract ID input.
+        Contract ID to check.
 
     Returns
     -------
     str
-        Validated contract ID (unchanged if valid).
+        ``contract_id``, unchanged.
 
     Raises
     ------
     ValueError
-        If contract ID is empty or contains invalid characters.
+        If ``contract_id`` is empty or contains characters other than letters,
+        digits, underscores and hyphens.
     """
     if not contract_id:
         raise ValueError("Contract ID cannot be empty")
 
-    # Validate first - reject invalid input rather than silently transforming
     if not VALID_CONTRACT_ID_PATTERN.match(contract_id):
         raise ValueError(
             f"Invalid contract ID: '{contract_id}'. "
@@ -63,28 +64,26 @@ def sanitize_contract_id(contract_id: str) -> str:
 
 def sanitize_filename(filename: str) -> str:
     """
-    Sanitize filename to prevent path traversal attacks.
+    Reject filenames that contain path components.
 
     Parameters
     ----------
     filename : str
-        Raw filename input.
+        Filename to check.
 
     Returns
     -------
     str
-        Sanitized filename (basename only).
+        ``filename``, unchanged.
 
     Raises
     ------
     ValueError
-        If filename contains path traversal attempts or is invalid.
+        If ``filename`` is empty or contains ``..``, ``/`` or a backslash.
     """
     if not filename:
         raise ValueError("Filename cannot be empty")
 
-    # Check for path traversal attempts in the original input
-    # Reject rather than silently sanitize to alert caller of potential attack
     if ".." in filename or "/" in filename or "\\" in filename:
         raise ValueError(f"Invalid filename (contains path components): '{filename}'")
 
@@ -94,22 +93,18 @@ def sanitize_filename(filename: str) -> str:
 logger = get_logger("ingest")
 
 
-# Category canonicalization mapping
 CATEGORY_ALIASES = {
-    # Sports
     "sports": "Sports",
     "sport": "Sports",
     "SPORTS": "Sports",
     "nfl": "Sports",
     "nba": "Sports",
     "mlb": "Sports",
-    # Politics
     "politics": "Politics",
     "political": "Politics",
     "POLITICS": "Politics",
     "election": "Politics",
     "elections": "Politics",
-    # Economics
     "economics": "Economics",
     "economic": "Economics",
     "econ": "Economics",
@@ -117,35 +112,33 @@ CATEGORY_ALIASES = {
     "fed": "Economics",
     "inflation": "Economics",
     "cpi": "Economics",
-    # Crypto
     "crypto": "Crypto",
     "cryptocurrency": "Crypto",
     "CRYPTO": "Crypto",
     "bitcoin": "Crypto",
     "btc": "Crypto",
-    # Weather
     "weather": "Weather",
     "WEATHER": "Weather",
     "climate": "Weather",
 }
 
-# Canonical category list
 CANONICAL_CATEGORIES = ["Sports", "Politics", "Economics", "Crypto", "Weather"]
 
 
 def canonical_category(category: str) -> str:
     """
-    Canonicalize category name.
+    Map a category name or alias to its canonical form.
 
     Parameters
     ----------
     category : str
-        Input category name (may be alias or variant).
+        Category name, e.g. ``"sports"`` or ``"nfl"``.
 
     Returns
     -------
     str
-        Canonical category name.
+        The canonical name if ``category`` is canonical or a known alias
+        (case-insensitive), otherwise ``category.title()``.
     """
     if category in CANONICAL_CATEGORIES:
         return category
@@ -154,7 +147,6 @@ def canonical_category(category: str) -> str:
     if normalized in CATEGORY_ALIASES:
         return CATEGORY_ALIASES[normalized]
 
-    # Title-case fallback
     return category.title()
 
 
@@ -163,27 +155,32 @@ def infer_event_time(
     metadata: ContractMetadata | None = None,
 ) -> pd.Timestamp | None:
     """
-    Infer event time based on category-specific rules.
+    Infer the time of the event a contract settles on.
 
     Parameters
     ----------
     contract : ContractTimeseries
         Contract data.
     metadata : ContractMetadata | None
-        Contract metadata (may have end_date).
+        Contract metadata; its ``end_date`` is used when present.
 
     Returns
     -------
     pd.Timestamp | None
-        Inferred event time, or None if cannot infer.
+        The event time, or None if there is no ``end_date`` and the data are
+        empty.
+
+    Notes
+    -----
+    ``end_date`` is Kalshi's contractual expiration time, which can fall well
+    after the last record (Section 2.3). Without it, Sports contracts use the
+    first observation and all other categories use the last.
     """
     category = canonical_category(contract.category)
 
-    # Rule 1: Use metadata end_date if available
     if metadata is not None and metadata.end_date is not None:
         return pd.Timestamp(metadata.end_date)
 
-    # Rule 2: Category-specific inference
     df = contract.data
     if df.empty:
         return None
@@ -191,35 +188,23 @@ def infer_event_time(
     data_end = df.index.max()
 
     if category == "Sports":
-        # Sports: event_time = scheduled game start
-        # If no metadata, use first observation (games start before contract activity)
         return df.index.min()
 
     elif category == "Economics":
-        # Economics: event_time = data release time
-        # Typically 8:30 AM ET for major releases
-        # Infer as last observation time (market closes at release)
         return data_end
 
     elif category == "Politics":
-        # Politics: event_time = announcement/vote time
-        # Use last observation
         return data_end
 
     elif category == "Crypto":
-        # Crypto: typically daily close prices, use end of data
         return data_end
 
     elif category == "Weather":
-        # Weather: forecast verification time
-        # Use last observation
         return data_end
 
-    # Default: use last observation
     return data_end
 
 
-# Canonical column schema for timeseries data
 CANONICAL_COLUMNS = [
     "timestamp",
     "contract_id",
@@ -240,7 +225,6 @@ CANONICAL_COLUMNS = [
     "yes_ask_c",
 ]
 
-# Expected raw columns from Kalshi CSV export
 RAW_COLUMNS = [
     "datetime",
     "price_c",
@@ -263,26 +247,26 @@ RAW_COLUMNS = [
 
 class SchemaValidator:
     """
-    Validates data against schema definitions.
+    Check DataFrame columns against ``schema_mapping.json``.
 
-    Ensures loaded data conforms to expected structure defined
-    in schema_mapping.json.
+    If the schema file is missing, the field lists are empty and every check
+    passes.
     """
 
     def __init__(self, schema_path: Path):
         """
-        Initialize validator with schema file.
+        Initialize the validator.
 
         Parameters
         ----------
         schema_path : Path
-            Path to schema_mapping.json file.
+            Path to ``schema_mapping.json``.
         """
         self.schema_path = schema_path
         self.schema = self._load_schema()
 
     def _load_schema(self) -> dict:
-        """Load schema from JSON file."""
+        """Read the schema file, or return an empty dict with a warning if it is missing."""
         if not self.schema_path.exists():
             logger.warning(f"Schema file not found: {self.schema_path}")
             return {}
@@ -292,27 +276,27 @@ class SchemaValidator:
 
     @property
     def timeseries_fields(self) -> list[str]:
-        """Expected timeseries CSV fields."""
+        """Column names listed under ``timeseries_csv``."""
         return list(self.schema.get("timeseries_csv", {}).keys())
 
     @property
     def metadata_fields(self) -> list[str]:
-        """Expected metadata CSV fields."""
+        """Column names listed under ``metadata_csv``."""
         return list(self.schema.get("metadata_csv", {}).keys())
 
     def validate_timeseries(self, df: pd.DataFrame) -> tuple[bool, list[str]]:
         """
-        Validate timeseries DataFrame against schema.
+        Check that ``df`` has every timeseries column in the schema.
 
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame to validate.
+            Contract timeseries as read from CSV.
 
         Returns
         -------
         tuple[bool, list[str]]
-            (is_valid, list of missing columns)
+            Whether no column is missing, and the missing column names.
         """
         expected = set(self.timeseries_fields)
         actual = set(df.columns)
@@ -321,17 +305,17 @@ class SchemaValidator:
 
     def validate_metadata(self, df: pd.DataFrame) -> tuple[bool, list[str]]:
         """
-        Validate metadata DataFrame against schema.
+        Check that ``df`` has every metadata column in the schema.
 
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame to validate.
+            Metadata as read from CSV.
 
         Returns
         -------
         tuple[bool, list[str]]
-            (is_valid, list of missing columns)
+            Whether no column is missing, and the missing column names.
         """
         expected = set(self.metadata_fields)
         actual = set(df.columns)
@@ -341,88 +325,57 @@ class SchemaValidator:
 
 class TimestampParser:
     """
-    Handles timestamp parsing and timezone conversion.
+    Parse timestamp strings to a UTC ``DatetimeIndex``.
 
-    Forces UTC normalization during ingestion.
-    Converts raw datetime strings to standardized pandas Timestamps
-    with proper timezone handling.
+    Naive timestamps are read as UTC; timezone-aware ones are converted to UTC.
     """
 
     def __init__(self, input_tz: str = "UTC", output_tz: str = "UTC"):
         """
-        Initialize parser with timezone settings.
+        Initialize the parser.
 
         Parameters
         ----------
         input_tz : str
-            Input timezone (default UTC).
+            Stored but not used; naive timestamps are always read as UTC.
         output_tz : str
-            Output timezone for storage. Always UTC.
+            Ignored; timestamps are always stored in UTC.
         """
         self.input_tz = input_tz
-        # Force UTC for all internal storage
         self.output_tz = "UTC"
 
     def parse(self, series: pd.Series) -> pd.DatetimeIndex:
         """
-        Parse datetime strings to DatetimeIndex in UTC.
-
-        Forces UTC normalization.
+        Parse timestamp strings to a UTC ``DatetimeIndex``.
 
         Parameters
         ----------
         series : pd.Series
-            Series of datetime strings.
+            Timestamp strings.
 
         Returns
         -------
         pd.DatetimeIndex
-            Parsed timestamps in UTC.
+            Timestamps in UTC; values that fail to parse are NaT.
         """
-        # Step 1: Coerce to datetime64 with errors='coerce' (invalid -> NaT)
         parsed = pd.to_datetime(series, errors="coerce")
-
-        # Step 2: Convert to DatetimeIndex for proper tz handling
         dt_index = pd.DatetimeIndex(parsed)
-
-        # Step 3: Normalize to UTC
         return self._normalize_to_utc(dt_index)
 
     def _normalize_to_utc(self, dt_index: pd.DatetimeIndex) -> pd.DatetimeIndex:
-        """
-        Normalize DatetimeIndex to UTC.
-
-        Handles both naive and tz-aware inputs.
-
-        Parameters
-        ----------
-        dt_index : pd.DatetimeIndex
-            Input DatetimeIndex (may be naive or tz-aware).
-
-        Returns
-        -------
-        pd.DatetimeIndex
-            UTC-normalized DatetimeIndex.
-        """
+        """Localize a naive index to UTC, or convert an aware index to UTC."""
         if dt_index.tz is None:
-            # Naive timestamps: assume UTC and localize
             return dt_index.tz_localize("UTC")
         else:
-            # Already tz-aware: convert to UTC
             return dt_index.tz_convert("UTC")
 
     def to_eastern(self, timestamps: pd.DatetimeIndex) -> pd.DatetimeIndex:
-        """Convert timestamps to Eastern Time for display."""
+        """Convert timezone-aware timestamps to America/New_York."""
         return timestamps.tz_convert("America/New_York")
 
 
 class ContractLoader:
-    """
-    Loads individual contract CSV files.
-
-    Handles parsing, validation, and standardization of single
-    contract timeseries data.
-    """
+    """Load one contract CSV into a `ContractTimeseries`."""
 
     def __init__(
         self,
@@ -431,16 +384,16 @@ class ContractLoader:
         validator: SchemaValidator | None = None,
     ):
         """
-        Initialize contract loader.
+        Initialize the loader.
 
         Parameters
         ----------
         config : ELTRConfig
-            Platform configuration.
+            Configuration.
         timestamp_parser : TimestampParser
-            Timestamp parsing handler.
+            Parser for the ``datetime`` column.
         validator : SchemaValidator | None
-            Optional schema validator.
+            Stored but not used by `load`.
         """
         self.config = config
         self.timestamp_parser = timestamp_parser
@@ -448,19 +401,21 @@ class ContractLoader:
 
     def load(self, filepath: Path, category: Category) -> ContractTimeseries | None:
         """
-        Load single contract CSV file.
+        Load one contract CSV.
 
         Parameters
         ----------
         filepath : Path
-            Path to CSV file.
+            Path to the CSV file.
         category : Category
-            Contract category.
+            Category of the contract, canonicalized before it is stored in
+            the ``category`` column.
 
         Returns
         -------
         ContractTimeseries | None
-            Loaded contract data or None if loading fails.
+            The contract indexed by UTC timestamp, or None if the file is
+            empty or fails to load (the error is logged).
         """
         try:
             df = pd.read_csv(filepath)
@@ -488,13 +443,13 @@ class ContractLoader:
             return None
 
     def _extract_contract_id(self, df: pd.DataFrame, filepath: Path) -> ContractID:
-        """Extract contract ID from data or filename."""
+        """Return the first non-null ``contract_id`` value, else the file stem."""
         if "contract_id" in df.columns and df["contract_id"].notna().any():
             return str(df["contract_id"].dropna().iloc[0])
         return filepath.stem
 
     def _standardize_columns(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Standardize column names."""
+        """Rename ``datetime`` to ``timestamp``."""
         column_mapping = {
             "datetime": "timestamp",
         }
@@ -502,13 +457,12 @@ class ContractLoader:
         return df
 
     def _parse_timestamps(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Parse and convert timestamps, dropping invalid rows."""
+        """Parse ``timestamp`` to UTC and drop rows that fail to parse."""
         if "timestamp" not in df.columns:
             raise ValueError("No timestamp column found")
 
         df["timestamp"] = self.timestamp_parser.parse(df["timestamp"])
 
-        # Drop rows with invalid timestamps (NaT)
         n_before = len(df)
         df = df.dropna(subset=["timestamp"])
         n_dropped = n_before - len(df)
@@ -518,7 +472,7 @@ class ContractLoader:
         return df
 
     def _set_index(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Set timestamp as index."""
+        """Index by ``timestamp``, sorted ascending."""
         df = df.set_index("timestamp")
         df = df.sort_index()
         return df
@@ -526,13 +480,13 @@ class ContractLoader:
     def _add_identifiers(
         self, df: pd.DataFrame, contract_id: ContractID, category: Category
     ) -> pd.DataFrame:
-        """Add contract identifiers to DataFrame with canonical category."""
+        """Set the ``contract_id`` column and the canonical ``category`` column."""
         df["contract_id"] = contract_id
         df["category"] = canonical_category(category)
         return df
 
     def _detect_frequency(self, df: pd.DataFrame) -> DataFrequency:
-        """Detect data sampling frequency."""
+        """Classify the median sampling interval; fewer than two rows give MINUTE."""
         if len(df) < 2:
             return DataFrequency.MINUTE
 
@@ -554,40 +508,36 @@ class ContractLoader:
 
 
 class MetadataLoader:
-    """
-    Loads and parses contract metadata.
-
-    Handles the metadata.csv file containing contract-level
-    information and resolution rules.
-    """
+    """Load ``metadata.csv``, one row per contract."""
 
     def __init__(self, config: ELTRConfig, validator: SchemaValidator | None = None):
         """
-        Initialize metadata loader.
+        Initialize the loader.
 
         Parameters
         ----------
         config : ELTRConfig
-            Platform configuration.
+            Configuration.
         validator : SchemaValidator | None
-            Optional schema validator.
+            If given, missing schema columns are logged as a warning.
         """
         self.config = config
         self.validator = validator
 
     def load(self, filepath: Path | None = None) -> pd.DataFrame:
         """
-        Load metadata CSV file.
+        Load the metadata file.
 
         Parameters
         ----------
         filepath : Path | None
-            Path to metadata file. Uses config default if None.
+            Path to the file; ``config.data.metadata_path`` if None.
 
         Returns
         -------
         pd.DataFrame
-            Metadata DataFrame indexed by contract_id.
+            Metadata indexed by ``contract_id``, with ``start_date`` and
+            ``end_date`` parsed to UTC; empty if the file does not exist.
         """
         if filepath is None:
             filepath = self.config.data.metadata_path
@@ -612,7 +562,7 @@ class MetadataLoader:
         return df
 
     def _parse_dates(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Parse date columns."""
+        """Parse ``start_date`` and ``end_date`` to UTC; unparseable values become NaT."""
         date_cols = ["start_date", "end_date"]
         for col in date_cols:
             if col in df.columns:
@@ -620,28 +570,23 @@ class MetadataLoader:
         return df
 
     def _standardize_categories(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Standardize category names."""
+        """Overwrite Kalshi's ``category`` with the project's ``pm_category``, if present."""
         if "pm_category" in df.columns:
             df["category"] = df["pm_category"]
         return df
 
 
 class KalshiDataLoader:
-    """
-    Main data loader for Kalshi prediction market data.
-
-    Orchestrates loading of all contracts and metadata into
-    a unified MarketDataset structure.
-    """
+    """Load the contracts and metadata under ``config.data`` into a `MarketDataset`."""
 
     def __init__(self, config: ELTRConfig | None = None):
         """
-        Initialize Kalshi data loader.
+        Initialize the loader.
 
         Parameters
         ----------
         config : ELTRConfig | None
-            Platform configuration. Uses global config if None.
+            Configuration; ``get_config()`` if None.
         """
         self.config = config or get_config()
         self.validator = SchemaValidator(self.config.data.schema_path)
@@ -658,19 +603,23 @@ class KalshiDataLoader:
         min_observations: int | None = None,
     ) -> MarketDataset:
         """
-        Load all contracts from configured data path.
+        Load every contract in the given categories.
+
+        Contracts with fewer than ``min_observations`` rows are skipped. Each
+        kept contract gets its metadata row, if any, and an event time from
+        `infer_event_time`.
 
         Parameters
         ----------
         categories : list[Category] | None
-            Categories to load. Loads all if None.
+            Category directory names; ``config.categories`` if None.
         min_observations : int | None
-            Minimum observations required. Uses config default if None.
+            Minimum rows per contract; ``config.cleaning.min_observations`` if None.
 
         Returns
         -------
         MarketDataset
-            Dataset containing all loaded contracts.
+            The loaded contracts and the metadata table.
         """
         if categories is None:
             categories = self.config.categories
@@ -688,14 +637,12 @@ class KalshiDataLoader:
             category_contracts = self._load_category(category)
             for contract in category_contracts:
                 if contract.n_observations >= min_observations:
-                    # Attach metadata if available
                     if contract.contract_id in metadata.index:
                         contract.metadata = ContractMetadata.from_series(
                             metadata.loc[contract.contract_id].copy().to_frame().T.iloc[0]
                         )
                         contract.metadata.contract_id = contract.contract_id
 
-                    # Infer event time based on category
                     contract.event_time = infer_event_time(contract, contract.metadata)
 
                     dataset.add(contract)
@@ -710,17 +657,17 @@ class KalshiDataLoader:
 
     def _load_category(self, category: Category) -> Iterator[ContractTimeseries]:
         """
-        Load all contracts for a category.
+        Load the contracts in one category directory.
 
         Parameters
         ----------
         category : Category
-            Category to load.
+            Category directory name under ``config.data.csv_path``.
 
         Yields
         ------
         ContractTimeseries
-            Loaded contract data.
+            Each contract that loads successfully.
         """
         category_path = self.config.data.csv_path / category
 
@@ -738,12 +685,13 @@ class KalshiDataLoader:
 
     def get_available_contracts(self) -> pd.DataFrame:
         """
-        Get list of available contracts without loading data.
+        List the contract CSV files in the configured categories without reading them.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with contract_id, category, and file info.
+            One row per file, with ``contract_id`` (the file stem), ``category``,
+            ``filepath`` and ``file_size_kb``.
         """
         records = []
         for category in self.config.categories:
@@ -770,21 +718,21 @@ def load_kalshi_data(
     min_observations: int | None = None,
 ) -> MarketDataset:
     """
-    Convenience function to load Kalshi market data.
+    Load Kalshi market data with a new `KalshiDataLoader`.
 
     Parameters
     ----------
     config : ELTRConfig | None
-        Platform configuration.
+        Configuration; ``get_config()`` if None.
     categories : list[Category] | None
-        Categories to load.
+        Category directory names; ``config.categories`` if None.
     min_observations : int | None
-        Minimum observations filter.
+        Minimum rows per contract; ``config.cleaning.min_observations`` if None.
 
     Returns
     -------
     MarketDataset
-        Loaded market dataset.
+        The loaded contracts and the metadata table.
     """
     loader = KalshiDataLoader(config)
     return loader.load_all(categories, min_observations)

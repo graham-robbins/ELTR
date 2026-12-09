@@ -1,7 +1,7 @@
 """
-Feature extraction for prediction market timeseries: returns,
-volatility, liquidity, spread, depth, lifecycle position and
-microstructure state.
+Per-minute features for contract timeseries: returns, volatility, volume,
+spread, bid and ask ranges, calendar and event-time regimes, lifecycle
+position and microstructure state.
 """
 
 from __future__ import annotations
@@ -36,8 +36,7 @@ from src.utils.types import (
 logger = get_logger("features")
 
 
-# Re-export MicrostructureState from regimes module for backwards compatibility
-# The canonical definition is in src/microstructure/regimes.py
+# MicrostructureState is defined in src.microstructure.regimes and re-exported here.
 __all__ = ["MicrostructureState", "FeatureExtractor", "FeatureEngineer", "engineer_features"]
 
 
@@ -52,14 +51,17 @@ class FeatureExtractor(ABC):
 
     @abstractmethod
     def extract(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Extract features and return augmented DataFrame."""
+        """Return a copy of `df` with the extractor's columns added."""
         pass
 
 
 class ReturnFeatures(FeatureExtractor):
     """
-    Extracts midprice returns (Eq. 4): r_t = (m_t - m_{t-1}) / m_{t-1},
-    with m_t = (a_t + b_t) / 2 (Eq. 2).
+    Midprice returns.
+
+    Adds pct_return, the return r_t = (m_t - m_{t-1}) / m_{t-1} of Eq. 4
+    with m_t = (a_t + b_t) / 2 (Eq. 2), and log_return, logit_return and
+    abs_return = |r_t|.
     """
 
     @property
@@ -73,12 +75,13 @@ class ReturnFeatures(FeatureExtractor):
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with yes_bid_c and yes_ask_c columns.
+            DataFrame with yes_bid_c and yes_ask_c columns (closing best bid
+            and ask, in cents).
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with return features added.
+            Copy of `df` with return features added.
         """
         df = df.copy()
 
@@ -96,22 +99,34 @@ class ReturnFeatures(FeatureExtractor):
 
     def _compute_logit_return(self, prices: pd.Series) -> pd.Series:
         """
-        Compute logit returns.
-
-        Logit transform: log(p / (1-p))
-        Logit return: logit(p_t) - logit(p_{t-1})
+        Compute logit(p_t) - logit(p_{t-1}), with p the price in cents / 100.
         """
-        p = prices / 100  # Convert cents to probability
-        p = p.clip(0.001, 0.999)  # Avoid log(0) issues
+        p = prices / 100
+        p = p.clip(0.001, 0.999)  # Keeps the logit finite at 0 and 100 cents.
         logit = np.log(p / (1 - p))
         return logit.diff()
 
 
 class VolatilityFeatures(FeatureExtractor):
     """
-    Extracts volatility-based features.
+    Rolling volatility of returns.
 
-    Computes rolling volatility measures at multiple window sizes.
+    Adds, for each named window, volatility_{name} (rolling standard
+    deviation of the first of pct_return, log_return and return present) and
+    its annualized value volatility_{name}_ann; also realized_variance (the
+    squared return) and, when high and low trade prices exist, parkinson_vol
+    and price_range. None of these is σ̂_t of Eq. 5, which
+    compute_microstructure_regime computes.
+
+    Parameters
+    ----------
+    windows : dict[str, int] | None
+        Window lengths in rows, by name. Defaults to
+        {"short": 5, "medium": 15, "long": 60}.
+    min_periods : int, default 3
+        Minimum observations in each rolling window.
+    annualization_factor : int, default 525600
+        Periods per year, here minutes per year.
     """
 
     def __init__(
@@ -135,12 +150,12 @@ class VolatilityFeatures(FeatureExtractor):
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with return columns.
+            DataFrame with a return column.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with volatility features added.
+            Copy of `df` with volatility features added.
         """
         df = df.copy()
 
@@ -165,7 +180,7 @@ class VolatilityFeatures(FeatureExtractor):
         return df
 
     def _get_return_column(self, df: pd.DataFrame) -> str | None:
-        """Get primary return column."""
+        """Return the first of pct_return, log_return and return present, or None."""
         candidates = ["pct_return", "log_return", "return"]
         for col in candidates:
             if col in df.columns:
@@ -181,19 +196,13 @@ class VolatilityFeatures(FeatureExtractor):
 
     def _parkinson_volatility(self, high: pd.Series, low: pd.Series, window: int = 20) -> pd.Series:
         """
-        Compute Parkinson volatility estimator.
+        Compute the Parkinson high-low volatility over `window` rows.
 
-        More efficient than close-to-close volatility.
-
-        Handles edge cases where low=0 or high/low ratio is invalid.
+        sqrt(mean(ln(H / L)^2) / (4 ln 2)). A zero low price or a
+        non-positive high/low ratio gives NaN.
         """
-        # Guard against division by zero: replace 0 with NaN
         safe_low = low.replace(0, np.nan)
-
-        # Compute ratio only where valid
         ratio = high / safe_low
-
-        # Additional guard: ratio must be positive for log
         ratio = ratio.where(ratio > 0, np.nan)
 
         log_hl = np.log(ratio) ** 2
@@ -203,9 +212,17 @@ class VolatilityFeatures(FeatureExtractor):
 
 class LiquidityFeatures(FeatureExtractor):
     """
-    Extracts liquidity-based features.
+    Trading volume features.
 
-    Computes volume metrics, turnover, and depth indicators.
+    Adds volume_ma (v̄_t), volume_std and volume_zscore (z^v_t of Eq. 6, set
+    to 0 where volume_std is 0 or undefined) over `volume_ma_window` rows,
+    and cumulative_volume, volume_surge (v_t / v̄_t), avg_trade_size (when
+    trade_count exists) and log_volume (log(1 + v_t)).
+
+    Parameters
+    ----------
+    volume_ma_window : int, default 20
+        Rolling window in rows.
     """
 
     def __init__(self, volume_ma_window: int = 20):
@@ -222,12 +239,12 @@ class LiquidityFeatures(FeatureExtractor):
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with volume data.
+            DataFrame with a volume column.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with liquidity features added.
+            Copy of `df` with volume features added.
         """
         df = df.copy()
 
@@ -262,9 +279,18 @@ class LiquidityFeatures(FeatureExtractor):
 
 class SpreadFeatures(FeatureExtractor):
     """
-    Extracts bid-ask spread features.
+    Bid-ask spread features.
 
-    Computes spread metrics, midpoint prices, and spread dynamics.
+    Adds spread (s_t of Eq. 3), midpoint (m_t of Eq. 2), spread_pct (s̃_t of
+    Eq. 3, NaN where the midpoint is not positive), spread_bps when
+    `basis_points` is True, spread_ma (20-row rolling mean of spread),
+    spread_tightening (first difference of spread, negative when the spread
+    narrows) and effective_spread.
+
+    Parameters
+    ----------
+    basis_points : bool, default True
+        Also add spread_pct in basis points as spread_bps.
     """
 
     def __init__(self, basis_points: bool = True):
@@ -281,12 +307,12 @@ class SpreadFeatures(FeatureExtractor):
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with bid/ask data.
+            DataFrame with best bid and ask columns.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with spread features added.
+            Copy of `df` with spread features added.
         """
         df = df.copy()
 
@@ -328,9 +354,7 @@ class SpreadFeatures(FeatureExtractor):
 
     def _compute_effective_spread(self, df: pd.DataFrame, bid_col: str, ask_col: str) -> pd.Series:
         """
-        Compute effective spread using trade prices.
-
-        Effective spread = 2 * |trade_price - midpoint|
+        Compute 2 |p_t - m_t|, with p_t the last trade price; NaN if absent.
         """
         price_col = self._find_column(df, ["price_c", "price", "close"])
         if price_col is None:
@@ -342,9 +366,12 @@ class SpreadFeatures(FeatureExtractor):
 
 class DepthFeatures(FeatureExtractor):
     """
-    Extracts order book depth features.
+    Bid and ask range features.
 
-    Analyzes depth resilience and book thinning metrics.
+    Adds bid_range and ask_range (within-minute high minus low of the best
+    bid and ask), book_thinning (their mean) and depth_resilience (see
+    compute_depth_resilience). The data report only the best quotes, so
+    these are top-of-book proxies, not measures of order book depth.
     """
 
     @property
@@ -358,12 +385,12 @@ class DepthFeatures(FeatureExtractor):
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with OHLC bid/ask data.
+            DataFrame with best bid and ask high and low columns, and spread.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with depth features added.
+            Copy of `df` with range features added.
         """
         df = df.copy()
 
@@ -396,10 +423,22 @@ class DepthFeatures(FeatureExtractor):
 
 class RegimeFeatures(FeatureExtractor):
     """
-    Extracts regime classification features.
+    Calendar and event-time features.
 
-    Identifies market regimes: pregame, in-game, halftime,
-    event-release, post-event.
+    Adds hour_of_day, day_of_week, is_weekend, is_market_hours,
+    session_start and session_end from the index and, when `event_time` is
+    given, minutes_to_event and regime, an EventRegime value: PREGAME,
+    IN_GAME for the 180 minutes after the event, POST_EVENT after that and
+    UNKNOWN before the pregame window.
+
+    Parameters
+    ----------
+    pregame_hours : int, default 24
+        Hours before `event_time` labelled PREGAME.
+    halftime_buffer_minutes : int, default 15
+        Not used.
+    event_time : datetime | None
+        Event start; a naive time is taken as UTC.
     """
 
     def __init__(
@@ -423,12 +462,12 @@ class RegimeFeatures(FeatureExtractor):
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with datetime index.
+            DataFrame with a DatetimeIndex.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with regime features added.
+            Copy of `df` with calendar and event-time features added.
         """
         df = df.copy()
 
@@ -448,12 +487,12 @@ class RegimeFeatures(FeatureExtractor):
         return df
 
     def _is_market_hours(self, index: pd.DatetimeIndex) -> pd.Series:
-        """Check if timestamps are during US market hours."""
+        """Return 1 where the index hour is 9 to 15, else 0, in the index timezone."""
         hours = index.hour
         return ((hours >= 9) & (hours < 16)).astype(int)
 
     def _compute_minutes_to_event(self, index: pd.DatetimeIndex, event_time: datetime) -> pd.Series:
-        """Compute minutes until event."""
+        """Compute minutes from each timestamp to the event, positive before it."""
         event_ts = pd.Timestamp(event_time)
         if event_ts.tzinfo is None:
             event_ts = event_ts.tz_localize("UTC")
@@ -462,7 +501,7 @@ class RegimeFeatures(FeatureExtractor):
         return pd.Series(deltas, index=index)
 
     def _classify_regime(self, df: pd.DataFrame) -> pd.Series:
-        """Classify each observation into a regime."""
+        """Assign an EventRegime value from minutes_to_event."""
         regimes = pd.Series(EventRegime.UNKNOWN.value, index=df.index)
 
         if "minutes_to_event" not in df.columns:
@@ -471,7 +510,7 @@ class RegimeFeatures(FeatureExtractor):
         mtoe = df["minutes_to_event"]
 
         pregame_mask = (mtoe > 0) & (mtoe <= self.pregame_hours * 60)
-        ingame_mask = (mtoe <= 0) & (mtoe > -180)  # First 3 hours after start
+        ingame_mask = (mtoe <= 0) & (mtoe > -180)
         post_mask = mtoe <= -180
 
         regimes[pregame_mask] = EventRegime.PREGAME.value
@@ -481,21 +520,29 @@ class RegimeFeatures(FeatureExtractor):
         return regimes
 
     def _is_session_start(self, index: pd.DatetimeIndex) -> pd.Series:
-        """Identify session start times."""
+        """Flag 09:00 to 09:04 in the index timezone."""
         hour_minute = index.hour * 60 + index.minute
         return (hour_minute >= 9 * 60) & (hour_minute < 9 * 60 + 5)
 
     def _is_session_end(self, index: pd.DatetimeIndex) -> pd.Series:
-        """Identify session end times."""
+        """Flag 15:55 to 15:59 in the index timezone."""
         hour_minute = index.hour * 60 + index.minute
         return (hour_minute >= 16 * 60 - 5) & (hour_minute < 16 * 60)
 
 
 class LifecycleFeatures(FeatureExtractor):
     """
-    Extracts contract lifecycle normalization features.
+    Lifecycle position (Section 2.3).
 
-    Delegates to compute_lifecycle_features() in time_binning.py.
+    Wraps src.utils.time_binning.compute_lifecycle_features. Times left as
+    None are taken from the data, so by default listing and resolution are
+    the first and last rows, as in Section 2.3.
+
+    Parameters
+    ----------
+    listing_time, settlement_time, event_time : datetime | None
+        Passed to compute_lifecycle_features, which uses `event_time` as the
+        settlement time when `settlement_time` is None.
     """
 
     def __init__(
@@ -514,24 +561,21 @@ class LifecycleFeatures(FeatureExtractor):
 
     def extract(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Extract lifecycle normalization features.
-
-        Delegates to time_binning.compute_lifecycle_features() for
-        consistent lifecycle computation across the platform.
+        Extract lifecycle features.
 
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with DatetimeIndex.
+            DataFrame with a DatetimeIndex.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with lifecycle features:
-            - tsl_hours: Time since listing in hours
-            - tts_hours: Time to settlement in hours
-            - lifecycle_ratio: Normalized 0→1 lifecycle position
-            - lifecycle_phase: Categorical phase using nonlinear bins
+            Copy of `df` without rows after settlement, with tsl_hours
+            (hours since listing), tts_hours (hours to settlement),
+            lifecycle_ratio (ℓ_t of Eq. 1, from 0 at listing to 1 at
+            settlement) and lifecycle_phase (early, ramp_up, middle, late
+            and resolution, split at 0.05, 0.20, 0.80 and 0.95).
         """
         listing = self.listing_time
         settlement = self.settlement_time
@@ -554,12 +598,10 @@ class LifecycleFeatures(FeatureExtractor):
 
 class MicrostructureRegimeFeatures(FeatureExtractor):
     """
-    Classifies microstructure state at each observation (Section 3.2).
+    Microstructure state of each observation (Section 3.2).
 
-    Delegates to compute_microstructure_regime() in regimes.py.
-
-    Priority ordering per Section 3.3, Eq. 14:
-        FROZEN > VOLATILITY_BURST > RESOLUTION_DRIFT > ACTIVE_INFORMATION > THIN > BASELINE
+    Wraps src.microstructure.regimes.compute_microstructure_regime, which
+    documents the parameters.
     """
 
     def __init__(
@@ -592,20 +634,17 @@ class MicrostructureRegimeFeatures(FeatureExtractor):
 
     def extract(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Classify microstructure state for each observation.
-
-        Delegates to regimes.compute_microstructure_regime() for
-        consistent microstructure classification across the platform.
+        Classify each observation into a microstructure state.
 
         Parameters
         ----------
         df : pd.DataFrame
-            DataFrame with volume, spread, and volatility features.
+            DataFrame with pct_return, volume, spread_pct and lifecycle_ratio.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with microstructure_state column.
+            Output of compute_microstructure_regime.
         """
         return _compute_microstructure_regime(
             df,
@@ -624,18 +663,18 @@ class MicrostructureRegimeFeatures(FeatureExtractor):
 
 class FeatureEngineer:
     """
-    Runs the configured feature extractors on each contract.
+    Runs the feature extractors, in order, on each contract.
+
+    The order matters: the microstructure state uses columns added by the
+    return, spread and lifecycle extractors.
+
+    Parameters
+    ----------
+    config : ELTRConfig | None
+        Platform configuration. Uses the global configuration if None.
     """
 
     def __init__(self, config: ELTRConfig | None = None):
-        """
-        Initialize feature engineer.
-
-        Parameters
-        ----------
-        config : ELTRConfig | None
-            Platform configuration. Uses global if None.
-        """
         self.config = config or get_config()
         self.feature_config = self.config.features
 
@@ -693,10 +732,12 @@ class FeatureEngineer:
 
     def engineer_features(self, contract: ContractTimeseries) -> ContractTimeseries:
         """
-        Engineer features for single contract.
+        Compute features for one contract.
 
-        Resamples to 1-minute intervals before computing rolling metrics
-        to prevent false volatility bursts from irregular sampling.
+        The data are first resampled to one-minute intervals, so that each
+        rolling window spans a fixed time and irregular sampling cannot
+        produce spurious Volatility Bursts. If resampling or an extractor
+        raises, a warning is logged and that step is skipped.
 
         Parameters
         ----------
@@ -710,8 +751,6 @@ class FeatureEngineer:
         """
         df = contract.data.copy()
 
-        # Resample to 1-minute intervals before computing rolling metrics
-        # This prevents false volatility bursts from irregular sampling
         try:
             df = resample_to_1min(df)
         except Exception as e:
@@ -738,7 +777,7 @@ class FeatureEngineer:
 
     def engineer_dataset(self, dataset: MarketDataset) -> MarketDataset:
         """
-        Engineer features for entire dataset.
+        Compute features for every contract in a dataset.
 
         Parameters
         ----------
@@ -762,7 +801,7 @@ class FeatureEngineer:
         return featured_dataset
 
     def get_feature_names(self) -> list[str]:
-        """Get list of all feature names produced."""
+        """Return the sorted names of the columns the extractors add to a three-row sample."""
         dummy_df = pd.DataFrame(
             {
                 "price_c": [50.0, 51.0, 52.0],
@@ -792,14 +831,14 @@ class FeatureEngineer:
 
 def engineer_features(dataset: MarketDataset, config: ELTRConfig | None = None) -> MarketDataset:
     """
-    Convenience function to engineer features for dataset.
+    Compute features for every contract in a dataset with FeatureEngineer.
 
     Parameters
     ----------
     dataset : MarketDataset
         Dataset to process.
     config : ELTRConfig | None
-        Platform configuration.
+        Platform configuration. Uses the global configuration if None.
 
     Returns
     -------

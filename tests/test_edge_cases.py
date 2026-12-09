@@ -1,10 +1,6 @@
 """
-Edge case tests for the ELTR platform.
-
-Tests unusual inputs, boundary conditions, and error handling.
-
-Run tests with: pytest tests/test_edge_cases.py -v
-After installing package with: pip install -e .
+Edge-case tests: empty, single-row, missing and extreme inputs, invalid
+configuration, input sanitization and the Frozen and Resolution Drift rules.
 """
 
 import numpy as np
@@ -28,15 +24,15 @@ from src.utils.types import ContractTimeseries, MarketDataset
 
 
 class TestSecurityEdgeCases:
-    """Tests for security-related edge cases."""
+    """Tests for contract ID and filename sanitization."""
 
     def test_path_traversal_contract_id(self):
-        """Test that path traversal attempts are blocked."""
+        """Test that a contract ID containing a relative path is rejected."""
         with pytest.raises(ValueError, match="Invalid contract ID"):
             sanitize_contract_id("../../../etc/passwd")
 
     def test_path_traversal_with_backslash(self):
-        """Test path traversal with backslashes."""
+        """Test that a contract ID containing a backslash path is rejected."""
         with pytest.raises(ValueError, match="Invalid contract ID"):
             sanitize_contract_id("..\\..\\etc\\passwd")
 
@@ -46,12 +42,12 @@ class TestSecurityEdgeCases:
             sanitize_contract_id("")
 
     def test_valid_contract_id(self):
-        """Test that valid contract IDs pass through."""
+        """Test that IDs of letters, digits, underscores and hyphens are returned unchanged."""
         assert sanitize_contract_id("VALID_CONTRACT_123") == "VALID_CONTRACT_123"
         assert sanitize_contract_id("test-contract") == "test-contract"
 
     def test_path_traversal_filename(self):
-        """Test that path traversal in filenames is blocked."""
+        """Test that a filename containing a relative path is rejected."""
         with pytest.raises(ValueError):
             sanitize_filename("../../malicious.csv")
 
@@ -83,7 +79,7 @@ class TestEmptyDataFrames:
         assert len(result) == 0
 
     def test_cleaner_empty_dataset(self, config):
-        """Test DataCleaner on empty dataset."""
+        """Test that cleaning an empty dataset returns no contracts and no stats."""
         dataset = MarketDataset()
         cleaner = DataCleaner(config)
         cleaned, stats = cleaner.clean_dataset(dataset)
@@ -95,16 +91,14 @@ class TestSingleRowDataFrames:
     """Tests for single-row DataFrame handling."""
 
     def test_return_features_single_row(self, single_row_df):
-        """Test ReturnFeatures on single-row DataFrame."""
+        """Test that a single row is kept with a NaN return."""
         extractor = ReturnFeatures()
         result = extractor.extract(single_row_df)
-        # Should still produce the DataFrame, returns will be NaN
         assert len(result) == 1
         assert pd.isna(result["pct_return"].iloc[0])
 
     def test_volatility_features_single_row(self, single_row_df):
         """Test VolatilityFeatures on single-row DataFrame."""
-        # Add return column first
         single_row_df["pct_return"] = np.nan
         extractor = VolatilityFeatures()
         result = extractor.extract(single_row_df)
@@ -122,7 +116,7 @@ class TestNaNHandling:
     """Tests for NaN value handling."""
 
     def test_imputer_all_nan_column(self):
-        """Test Imputer when entire column is NaN."""
+        """Test that an all-NaN column stays NaN, having no value to carry forward."""
         df = pd.DataFrame(
             {
                 "price": [np.nan, np.nan, np.nan],
@@ -130,11 +124,10 @@ class TestNaNHandling:
         )
         imputer = Imputer()
         result = imputer.impute(df, columns=["price"])
-        # All values remain NaN (no valid values to propagate)
         assert result["price"].isna().all()
 
     def test_winsorizer_all_nan_column(self):
-        """Test Winsorizer when entire column is NaN."""
+        """Test that winsorizing an all-NaN column modifies nothing."""
         df = pd.DataFrame(
             {
                 "returns": [np.nan, np.nan, np.nan],
@@ -145,7 +138,7 @@ class TestNaNHandling:
         assert n_modified == 0
 
     def test_price_validator_all_nan(self):
-        """Test PriceValidator when all prices are NaN."""
+        """Test that all-NaN prices pass validation, since NaNs are not range violations."""
         df = pd.DataFrame(
             {
                 "price_c": [np.nan, np.nan, np.nan],
@@ -153,7 +146,6 @@ class TestNaNHandling:
         )
         validator = PriceValidator()
         result = validator.validate(df)
-        # Should be valid (empty series has no violations)
         assert result.is_valid
 
 
@@ -161,7 +153,7 @@ class TestExtremeValues:
     """Tests for extreme value handling."""
 
     def test_price_at_boundaries(self, config):
-        """Test prices exactly at boundaries."""
+        """Test that prices of 0 and 100 are clipped to [min_price, max_price]."""
         df = pd.DataFrame(
             {
                 "price_c": [0.0, 100.0, 50.0],
@@ -181,12 +173,11 @@ class TestExtremeValues:
         cleaner = DataCleaner(config)
         cleaned, stats = cleaner.clean_contract(contract)
 
-        # Boundary values should be clipped
         assert cleaned.data["price_c"].min() >= config.cleaning.min_price
         assert cleaned.data["price_c"].max() <= config.cleaning.max_price
 
     def test_zero_volume(self, config):
-        """Test handling of zero volume."""
+        """Test that volume_surge is never infinite when the rolling mean volume is zero."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0, 51.0, 52.0],
@@ -200,17 +191,15 @@ class TestExtremeValues:
         extractor = LiquidityFeatures()
         result = extractor.extract(df)
 
-        # volume_surge should handle zero volume
         assert "volume_surge" in result.columns
-        # First values with zero volume_ma should be NaN or handled
         assert not np.isinf(result["volume_surge"]).any()
 
     def test_very_large_values(self):
-        """Test handling of very large values."""
+        """Test that a volume of 1e12 gives finite volume_ma and volume_zscore."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0, 50.0, 50.0],
-                "volume": [1, 1e12, 1],  # Very large volume
+                "volume": [1, 1e12, 1],
             },
             index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
         )
@@ -218,7 +207,6 @@ class TestExtremeValues:
         extractor = LiquidityFeatures()
         result = extractor.extract(df)
 
-        # Should not overflow
         assert not np.isinf(result["volume_ma"]).any()
         assert not np.isinf(result["volume_zscore"]).any()
 
@@ -242,7 +230,7 @@ class TestConfigValidation:
             CleaningConfig(min_price=100, max_price=0)
 
     def test_invalid_window_order(self):
-        """Test that windows not in order are rejected."""
+        """Test that windows violating short <= medium <= long are rejected."""
         with pytest.raises(ValueError, match="must satisfy short <= medium <= long"):
             RollingWindowConfig(short=20, medium=10, long=60)
 
@@ -256,7 +244,7 @@ class TestMissingColumns:
     """Tests for handling DataFrames with missing expected columns."""
 
     def test_return_features_missing_price(self):
-        """Test ReturnFeatures when price column is missing."""
+        """Test that no returns are computed without the bid and ask that define the midprice."""
         df = pd.DataFrame(
             {
                 "volume": [100, 200, 300],
@@ -266,11 +254,10 @@ class TestMissingColumns:
 
         extractor = ReturnFeatures()
         result = extractor.extract(df)
-        # Should handle gracefully
         assert "pct_return" not in result.columns or result["pct_return"].isna().all()
 
     def test_spread_features_missing_bid_ask(self):
-        """Test SpreadFeatures when bid/ask columns are missing."""
+        """Test that SpreadFeatures keeps every row when bid and ask columns are missing."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0, 51.0, 52.0],
@@ -280,7 +267,6 @@ class TestMissingColumns:
 
         extractor = SpreadFeatures()
         result = extractor.extract(df)
-        # Should handle gracefully
         assert len(result) == 3
 
 
@@ -288,10 +274,10 @@ class TestDataTypeEdgeCases:
     """Tests for data type edge cases."""
 
     def test_integer_prices(self):
-        """Test handling of integer prices (should work with float operations)."""
+        """Test that SpreadFeatures computes a spread from integer prices."""
         df = pd.DataFrame(
             {
-                "price_c": [50, 51, 52],  # integers
+                "price_c": [50, 51, 52],
                 "yes_bid_c": [49, 50, 51],
                 "yes_ask_c": [51, 52, 53],
             },
@@ -305,12 +291,12 @@ class TestDataTypeEdgeCases:
         assert not result["spread"].isna().all()
 
     def test_non_datetime_index(self, config):
-        """Test validation catches non-datetime index."""
+        """Test that DataCleaner.validate reports an integer index as not a DatetimeIndex."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0, 51.0, 52.0],
             }
-        )  # Default integer index
+        )
 
         ContractTimeseries(
             contract_id="BAD_INDEX",
@@ -329,29 +315,27 @@ class TestMarketDatasetEdgeCases:
     """Tests for MarketDataset edge cases."""
 
     def test_filter_nonexistent_category(self, sample_dataset):
-        """Test filtering by category that doesn't exist."""
+        """Test that filtering by an absent category returns an empty dataset."""
         filtered = sample_dataset.filter_by_category("NonExistent")
         assert len(filtered) == 0
 
     def test_remove_nonexistent_contract(self, sample_dataset):
-        """Test removing contract that doesn't exist."""
-        # Should not raise
+        """Test that removing an unknown contract ID neither raises nor empties the dataset."""
         sample_dataset.remove("NONEXISTENT_ID")
-        # Original contracts still present
         assert len(sample_dataset) > 0
 
     def test_to_panel_empty_dataset(self):
-        """Test to_panel on empty dataset."""
+        """Test that an empty dataset gives an empty panel."""
         dataset = MarketDataset()
         panel = dataset.to_panel()
         assert len(panel) == 0
 
 
 class TestPostResolutionFiltering:
-    """Tests for post-resolution observation filtering."""
+    """Tests for dropping observations after an explicit settlement_time."""
 
-    def test_exclude_post_resolution_default(self):
-        """Test that post-resolution observations are excluded by default."""
+    def test_exclude_post_resolution_enabled(self):
+        """Test that rows after settlement_time are dropped when exclusion is on."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0] * 10,
@@ -360,21 +344,20 @@ class TestPostResolutionFiltering:
             index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"),
         )
 
-        # Settlement at hour 5, so hours 6-9 are post-resolution
+        # Settlement at hour 5, so hours 6 to 9 are post-resolution.
         settlement_time = df.index[5]
 
         result = compute_lifecycle_features(
             df,
             settlement_time=settlement_time,
-            exclude_post_resolution=True,  # Default
+            exclude_post_resolution=True,
         )
 
-        # Should only have observations up to and including settlement
         assert len(result) <= 6
         assert (result["tts_hours"] >= 0).all()
 
     def test_exclude_post_resolution_disabled(self):
-        """Test that post-resolution observations are kept when disabled."""
+        """Test that rows after settlement_time are kept when exclusion is off."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0] * 10,
@@ -383,22 +366,19 @@ class TestPostResolutionFiltering:
             index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"),
         )
 
-        # Settlement at hour 5
         settlement_time = df.index[5]
 
         result = compute_lifecycle_features(
             df,
             settlement_time=settlement_time,
-            exclude_post_resolution=False,  # Keep all data
+            exclude_post_resolution=False,
         )
 
-        # Should keep all observations
         assert len(result) == 10
-        # Should have some negative tts_hours (post-resolution)
         assert (result["tts_hours"] < 0).any()
 
     def test_no_filtering_when_all_pre_resolution(self):
-        """Test no filtering when all observations are pre-resolution."""
+        """Test that no rows are dropped when settlement defaults to the last observation."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0] * 10,
@@ -407,15 +387,13 @@ class TestPostResolutionFiltering:
             index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"),
         )
 
-        # Settlement at last observation (default behavior)
         result = compute_lifecycle_features(df)
 
-        # All observations should be kept
         assert len(result) == 10
         assert (result["tts_hours"] >= 0).all()
 
     def test_lifecycle_features_empty_after_filtering(self):
-        """Test handling when all observations would be filtered."""
+        """Test that a settlement_time before every observation leaves no rows."""
         df = pd.DataFrame(
             {
                 "price_c": [50.0] * 5,
@@ -424,7 +402,6 @@ class TestPostResolutionFiltering:
             index=pd.date_range("2024-01-01 10:00", periods=5, freq="h", tz="UTC"),
         )
 
-        # Settlement before all observations
         settlement_time = pd.Timestamp("2024-01-01 05:00", tz="UTC")
 
         result = compute_lifecycle_features(
@@ -433,12 +410,14 @@ class TestPostResolutionFiltering:
             exclude_post_resolution=True,
         )
 
-        # Should result in empty DataFrame
         assert len(result) == 0
 
 
 class TestFrozenAndResolutionDrift:
-    """Frozen follows Eq. 8 alone; Resolution Drift (Eq. 13) is reachable."""
+    """
+    Frozen depends on volume alone (Eq. 8); Resolution Drift (Eq. 13) uses
+    per-contract quantiles over traded minutes.
+    """
 
     @pytest.mark.parametrize(
         "volume,expected",
@@ -448,7 +427,7 @@ class TestFrozenAndResolutionDrift:
         ],
     )
     def test_frozen_depends_on_volume_not_returns(self, volume, expected):
-        """A zero return with positive volume is not Frozen."""
+        """With zero returns, a minute is Frozen if its volume is zero and Baseline otherwise."""
         df = pd.DataFrame(
             {
                 "volume": [volume] * 5,
@@ -463,7 +442,7 @@ class TestFrozenAndResolutionDrift:
         assert (result["microstructure_state"] == expected.value).all()
 
     def test_quiet_late_trading_is_resolution_drift(self):
-        """Steady traded minutes with tight spreads and no price movement after ℓ = 0.9."""
+        """Quiet traded minutes are Resolution Drift above lifecycle_ratio 0.90, Baseline below."""
         n = 100
         df = pd.DataFrame(
             {
@@ -515,7 +494,6 @@ class TestMicrostructureRegimeEdgeCases:
 
         result = compute_microstructure_regime(df)
 
-        # Should not crash, states should be assigned
         assert len(result) == 5
         assert "microstructure_state" in result.columns
 
@@ -532,7 +510,6 @@ class TestLifecycleEdgeCases:
         """Test lifecycle computation on single-row DataFrame."""
         result = compute_lifecycle_features(single_row_df)
 
-        # Single row: lifecycle_ratio should be 0 or 1
         assert len(result) == 1
         assert "lifecycle_ratio" in result.columns
 

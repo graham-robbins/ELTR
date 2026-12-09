@@ -1,7 +1,7 @@
 """
-ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets
+ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets.
 
-Analysis code for the paper of the same name.
+Analysis code for the paper of the same name (paper.tex).
 """
 
 __version__ = "1.0.0"

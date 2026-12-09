@@ -1,7 +1,5 @@
 """
-Data cleaning module for ELTR platform.
-
-Provides data validation, imputation, and outlier treatment.
+Cleaning, imputation and validation of contract timeseries.
 """
 
 from src.clean.cleaner import (

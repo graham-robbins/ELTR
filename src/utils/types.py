@@ -1,8 +1,5 @@
 """
-Type definitions and data structures for ELTR platform.
-
-Provides typed containers, enums, and protocol definitions for
-consistent data handling across all modules.
+Type aliases, enums and data containers shared by the pipeline modules.
 """
 
 from __future__ import annotations
@@ -14,7 +11,6 @@ from typing import Any, Protocol, TypeAlias
 
 import pandas as pd
 
-# Type aliases for clarity
 ContractID: TypeAlias = str
 Category: TypeAlias = str
 Price: TypeAlias = float
@@ -23,7 +19,7 @@ Timestamp: TypeAlias = pd.Timestamp
 
 
 class MarketStatus(Enum):
-    """Market lifecycle status."""
+    """Kalshi market status."""
 
     OPEN = auto()
     CLOSED = auto()
@@ -33,7 +29,7 @@ class MarketStatus(Enum):
 
     @classmethod
     def from_string(cls, status: str) -> MarketStatus:
-        """Parse status string to enum."""
+        """Map a status string to a member, case-insensitively; others map to UNKNOWN."""
         mapping = {
             "open": cls.OPEN,
             "closed": cls.CLOSED,
@@ -44,7 +40,7 @@ class MarketStatus(Enum):
 
 
 class EventRegime(Enum):
-    """Event-relative time regime classification."""
+    """Event-relative period of an observation; distinct from the six microstructure states."""
 
     PRE_EVENT = auto()
     PREGAME = auto()
@@ -56,7 +52,7 @@ class EventRegime(Enum):
 
 
 class DataFrequency(Enum):
-    """Data sampling frequency."""
+    """Sampling frequency of a contract's timeseries."""
 
     SECOND = auto()
     MINUTE = auto()
@@ -66,7 +62,7 @@ class DataFrequency(Enum):
 
 @dataclass
 class OHLCV:
-    """OHLCV bar representation."""
+    """Open, high, low and close prices and volume for one interval."""
 
     open: float | None
     high: float | None
@@ -76,12 +72,12 @@ class OHLCV:
 
     @property
     def is_valid(self) -> bool:
-        """Check if bar has valid price data."""
+        """Whether the close price is present."""
         return self.close is not None
 
     @property
     def range(self) -> float | None:
-        """Calculate high-low range."""
+        """High minus low, or None if either is missing."""
         if self.high is not None and self.low is not None:
             return self.high - self.low
         return None
@@ -89,28 +85,32 @@ class OHLCV:
 
 @dataclass
 class BidAsk:
-    """Bid-ask quote representation."""
+    """Best bid and ask quote."""
 
     bid: float | None
     ask: float | None
 
     @property
     def spread(self) -> float | None:
-        """Calculate bid-ask spread."""
+        """Ask minus bid, or None if either is missing."""
         if self.bid is not None and self.ask is not None:
             return self.ask - self.bid
         return None
 
     @property
     def midpoint(self) -> float | None:
-        """Calculate midpoint price."""
+        """Midprice (bid + ask) / 2, or None if either is missing."""
         if self.bid is not None and self.ask is not None:
             return (self.bid + self.ask) / 2
         return None
 
     @property
     def spread_pct(self) -> float | None:
-        """Calculate spread as percentage of midpoint."""
+        """
+        Spread divided by midpoint, the paper's s̃_t.
+
+        None if a quote is missing or the midpoint is not positive.
+        """
         mid = self.midpoint
         spread = self.spread
         if mid is not None and spread is not None and mid > 0:
@@ -120,7 +120,7 @@ class BidAsk:
 
 @dataclass
 class ContractMetadata:
-    """Contract-level metadata."""
+    """One row of ``metadata.csv``; ``end_date`` is Kalshi's contractual expiration time."""
 
     contract_id: ContractID
     category: Category
@@ -136,7 +136,7 @@ class ContractMetadata:
 
     @classmethod
     def from_series(cls, row: pd.Series) -> ContractMetadata:
-        """Construct from pandas Series."""
+        """Build from a ``metadata.csv`` row; ``category`` prefers ``pm_category``."""
         return cls(
             contract_id=row.get("contract_id", ""),
             category=row.get("pm_category", row.get("category", "Unknown")),
@@ -155,9 +155,9 @@ class ContractMetadata:
 @dataclass
 class ContractTimeseries:
     """
-    Container for contract timeseries data.
+    Timeseries and metadata for one contract.
 
-    Holds both raw DataFrame and metadata for a single contract.
+    ``data`` is indexed by UTC timestamp with one row per observation.
     """
 
     contract_id: ContractID
@@ -169,19 +169,19 @@ class ContractTimeseries:
 
     @property
     def n_observations(self) -> int:
-        """Number of observations."""
+        """Number of rows in ``data``."""
         return len(self.data)
 
     @property
     def date_range(self) -> tuple[Timestamp, Timestamp] | None:
-        """Start and end timestamps."""
+        """First and last timestamps, or None if ``data`` is empty."""
         if self.data.empty:
             return None
         return self.data.index.min(), self.data.index.max()
 
     @property
     def duration_hours(self) -> float | None:
-        """Contract duration in hours."""
+        """Hours from the first to the last timestamp, or None if ``data`` is empty."""
         if self.data.empty:
             return None
         start, end = self.date_range
@@ -191,9 +191,9 @@ class ContractTimeseries:
 @dataclass
 class MarketDataset:
     """
-    Container for multiple contract timeseries.
+    Contracts keyed by contract ID, with the metadata table.
 
-    Primary data structure for pipeline operations.
+    Iterating yields the `ContractTimeseries` objects.
     """
 
     contracts: dict[ContractID, ContractTimeseries] = field(default_factory=dict)
@@ -209,16 +209,16 @@ class MarketDataset:
         return self.contracts[contract_id]
 
     def add(self, contract: ContractTimeseries) -> None:
-        """Add contract to dataset."""
+        """Add a contract, replacing any with the same ID."""
         self.contracts[contract.contract_id] = contract
 
     def remove(self, contract_id: ContractID) -> None:
-        """Remove contract from dataset."""
+        """Remove a contract if present."""
         if contract_id in self.contracts:
             del self.contracts[contract_id]
 
     def filter_by_category(self, category: Category) -> MarketDataset:
-        """Return subset filtered by category."""
+        """Return a dataset of the contracts in ``category``; contracts are shared, not copied."""
         filtered = MarketDataset(metadata=self.metadata)
         for contract in self.contracts.values():
             if contract.category == category:
@@ -227,18 +227,16 @@ class MarketDataset:
 
     @property
     def categories(self) -> list[Category]:
-        """Unique categories in dataset."""
+        """Sorted unique categories."""
         return sorted({c.category for c in self.contracts.values()})
 
     @property
     def contract_ids(self) -> list[ContractID]:
-        """List of all contract IDs."""
+        """Contract IDs in insertion order."""
         return list(self.contracts.keys())
 
     def to_panel(self) -> pd.DataFrame:
-        """
-        Convert to panel DataFrame with MultiIndex (contract_id, timestamp).
-        """
+        """Stack all contracts into one DataFrame indexed by (contract_id, timestamp)."""
         frames = []
         for contract in self.contracts.values():
             df = contract.data.copy()
@@ -257,7 +255,7 @@ class MarketDataset:
 
 @dataclass
 class AnalyticsResult:
-    """Container for analytics output."""
+    """Named analytics output for a contract or category."""
 
     name: str
     contract_id: ContractID | None
@@ -267,8 +265,8 @@ class AnalyticsResult:
 
 
 class FeatureExtractor(Protocol):
-    """Protocol for feature extraction operations."""
+    """Interface for objects that compute features from a contract."""
 
     def extract(self, data: ContractTimeseries) -> pd.DataFrame:
-        """Extract features from timeseries."""
+        """Return the features computed from ``data``."""
         ...

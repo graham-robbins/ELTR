@@ -9,7 +9,8 @@ to exhibits/:
     F04_regime_entropy_distribution.png         (Figure 4)
     T01_summary_statistics.tex                  (Table 1 body)
 
-Usage:
+Usage, from the repository root (--tables and --out override the two
+directories):
     python scripts/make_paper_exhibits.py
 """
 
@@ -56,8 +57,10 @@ def _save(fig: plt.Figure, path: Path) -> None:
 
 
 def figure_1(binned: pd.DataFrame, path: Path) -> None:
-    """Cross-contract median spread and 75th-percentile volume and volatility."""
+    """Plot Figure 1: cross-contract median spread and p75 volume and volatility by bin."""
     pooled = binned[binned["category"] == "All"].sort_values("lifecycle_ratio")
+    # The last field is the symlog linear threshold: volume and σ̂ are zero in
+    # many bins, which a log axis cannot show.
     panels = [
         ("spread_median", "Median spread (cents)", "(A) Bid-Ask Spread", "#2C3E50", None),
         ("volume_p75", "Volume, p75 (contracts)", "(B) Volume", "#27AE60", 1.0),
@@ -85,7 +88,7 @@ def figure_1(binned: pd.DataFrame, path: Path) -> None:
 
 
 def figure_2(state_counts: pd.DataFrame, path: Path) -> None:
-    """Pooled share of observations in each state by lifecycle bin."""
+    """Plot Figure 2: pooled share of observations in each state by lifecycle bin."""
     counts = state_counts.groupby("lifecycle_bin")[list(STATES)].sum()
     shares = counts.div(counts.sum(axis=1), axis=0)
     n_bins = len(shares)
@@ -100,6 +103,7 @@ def figure_2(state_counts: pd.DataFrame, path: Path) -> None:
         edgecolor="white",
         linewidth=0.4,
     )
+    # ℓ* = 0.9: Resolution Drift can occur only to the right (Eq. 13).
     ax.axvline(0.9, color="0.4", linestyle="--", linewidth=0.8)
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
@@ -113,7 +117,7 @@ def figure_2(state_counts: pd.DataFrame, path: Path) -> None:
 
 
 def figure_3(transitions: pd.DataFrame, path: Path) -> None:
-    """Row-normalized pooled transition matrix."""
+    """Plot Figure 3: the row-normalized transition matrix pooled over contracts."""
     matrix = (
         transitions[transitions["category"] == "All"]
         .drop(columns="category")
@@ -147,7 +151,7 @@ def figure_3(transitions: pd.DataFrame, path: Path) -> None:
 
 
 def figure_4(contracts: pd.DataFrame, path: Path) -> None:
-    """Distribution of normalized regime entropy, pooled and by category."""
+    """Plot Figure 4: distribution of normalized regime entropy, pooled and by category."""
     entropy = contracts["regime_entropy"].dropna()
     order = (
         contracts.groupby("category")["regime_entropy"]
@@ -162,6 +166,7 @@ def figure_4(contracts: pd.DataFrame, path: Path) -> None:
     weights = np.full(len(entropy), 1 / len(entropy))
     ax_a.hist(entropy, bins=bins, weights=weights, color="#B0B0B0", edgecolor="white")
     grid = np.linspace(0, 1, 400)
+    # Density times bin width puts the KDE on the histogram's per-bin scale.
     ax_a.plot(
         grid, gaussian_kde(entropy)(grid) * (bins[1] - bins[0]), color="#333333", linewidth=1.8
     )
@@ -171,6 +176,7 @@ def figure_4(contracts: pd.DataFrame, path: Path) -> None:
     ax_a.text(0.03, 0.95, "(A)", transform=ax_a.transAxes, fontsize=13, fontweight="bold", va="top")
     _despine(ax_a)
 
+    # Seeded so the jitter, and hence the committed PNG, is reproducible.
     rng = np.random.default_rng(0)
     data = [contracts.loc[contracts["category"] == c, "regime_entropy"].dropna() for c in order]
     parts = ax_b.violinplot(data, showextrema=False, widths=0.7)
@@ -199,7 +205,7 @@ def figure_4(contracts: pd.DataFrame, path: Path) -> None:
 
 
 def table_1(categories: pd.DataFrame, path: Path) -> None:
-    """Table 1 tabular: contract-averaged statistics and median duration by category."""
+    """Write the Table 1 tabular: contract-averaged statistics and median duration by category."""
     rows = categories.sort_values("n_contracts", ascending=False)
     lines = []
     for _, r in rows.iterrows():

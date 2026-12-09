@@ -1,8 +1,8 @@
 """
-Amplitude normalization utilities for cross-contract analysis.
+Rescaling of series so that metrics on different scales can be compared.
 
-Provides z-score, percentile, and min-max normalization for
-standardizing metrics across contracts with different scales.
+The diagnostic figures in src.plots use these functions; the state
+classifier (src.microstructure.regimes) works on unscaled values.
 """
 
 from __future__ import annotations
@@ -21,19 +21,20 @@ def zscore_normalize(
     window: int | None = None,
 ) -> pd.Series:
     """
-    Z-score normalization.
+    Subtract the mean and divide by the sample standard deviation.
 
     Parameters
     ----------
     series : pd.Series
-        Series to normalize.
-    window : int | None
-        Rolling window for local z-score. Global if None.
+        Series to scale.
+    window : int, optional
+        Rolling window length for a local z-score; the whole series if None.
 
     Returns
     -------
     pd.Series
-        Z-score normalized series.
+        Z-scores. With a window, rows where the rolling standard deviation is
+        zero or undefined are NaN; without one, a constant series gives zeros.
     """
     if window is not None:
         rolling_mean = series.rolling(window=window, min_periods=1).mean()
@@ -53,21 +54,21 @@ def percentile_normalize(
     upper: float = 100.0,
 ) -> pd.Series:
     """
-    Percentile rank normalization.
+    Replace each value by its percentile rank.
 
     Parameters
     ----------
     series : pd.Series
-        Series to normalize.
-    lower : float
-        Lower percentile bound.
-    upper : float
-        Upper percentile bound.
+        Series to rank.
+    lower, upper : float, optional
+        Percentiles (0 to 100) at which the series is clipped before
+        ranking, so values beyond them tie. The defaults, 0 and 100, clip
+        nothing.
 
     Returns
     -------
     pd.Series
-        Percentile normalized series (0-1 scale).
+        Ranks in (0, 1]; NaN where the input is NaN.
     """
     valid = series.dropna()
     if len(valid) == 0:
@@ -90,21 +91,22 @@ def minmax_normalize(
     clip_percentiles: tuple[float, float] | None = None,
 ) -> pd.Series:
     """
-    Min-max normalization.
+    Scale linearly so the minimum and maximum map to the ends of a range.
 
     Parameters
     ----------
     series : pd.Series
-        Series to normalize.
-    feature_range : tuple[float, float]
-        Target range (min, max).
-    clip_percentiles : tuple[float, float] | None
-        Clip to percentile bounds before scaling.
+        Series to scale.
+    feature_range : tuple of float, default (0.0, 1.0)
+        Target (min, max).
+    clip_percentiles : tuple of float, optional
+        Percentiles (0 to 100) at which to clip before scaling.
 
     Returns
     -------
     pd.Series
-        Min-max normalized series.
+        Scaled series; a constant series maps to the midpoint of
+        ``feature_range``.
     """
     if clip_percentiles is not None:
         lower = series.quantile(clip_percentiles[0] / 100)
@@ -126,19 +128,19 @@ def robust_normalize(
     quantile_range: tuple[float, float] = (25.0, 75.0),
 ) -> pd.Series:
     """
-    Robust normalization using median and IQR.
+    Subtract the median and divide by an interquantile range.
 
     Parameters
     ----------
     series : pd.Series
-        Series to normalize.
-    quantile_range : tuple[float, float]
-        Quantile range for IQR calculation.
+        Series to scale.
+    quantile_range : tuple of float, default (25.0, 75.0)
+        Percentiles (0 to 100) whose difference is the scale.
 
     Returns
     -------
     pd.Series
-        Robust normalized series.
+        Scaled series; zeros if the range is zero.
     """
     median = series.median()
     q_low = series.quantile(quantile_range[0] / 100)
@@ -157,21 +159,22 @@ def normalize_series(
     **kwargs,
 ) -> pd.Series:
     """
-    Normalize series using specified method.
+    Scale a series with the named method.
 
     Parameters
     ----------
     series : pd.Series
-        Series to normalize.
-    method : str
-        Normalization method: "zscore", "percentile", "minmax", "robust", "none".
+        Series to scale.
+    method : {"zscore", "percentile", "minmax", "robust", "none"}, default "zscore"
+        Case-insensitive. An unrecognized name logs a warning and falls back
+        to "zscore" without ``kwargs``.
     **kwargs
-        Additional arguments passed to normalization function.
+        Passed to the selected function.
 
     Returns
     -------
     pd.Series
-        Normalized series.
+        Scaled series; a copy of the input for "none".
     """
     method = method.lower()
 
@@ -198,25 +201,30 @@ def normalize_dataframe(
     suffix: str = "_norm",
 ) -> pd.DataFrame:
     """
-    Normalize multiple columns in DataFrame.
+    Add a scaled copy of each selected column.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame to normalize.
-    columns : list[str] | None
-        Columns to normalize. All numeric if None.
-    method : str | dict[str, str]
-        Normalization method or dict mapping column to method.
-    config : ELTRConfig | None
-        Configuration with normalization settings.
-    suffix : str
-        Suffix for normalized column names.
+        Input frame; not modified.
+    columns : list of str, optional
+        Columns to scale; all numeric columns if None. Names missing from
+        ``df`` are skipped.
+    method : str or dict, default "zscore"
+        A normalize_series method for every column, or a mapping from column
+        to method in which unlisted columns use
+        ``config.normalization.default``. Any other value (such as None)
+        picks each column's method from ``config.normalization`` by column
+        name.
+    config : ELTRConfig, optional
+        Source of the configured methods; defaults to get_config().
+    suffix : str, default "_norm"
+        Appended to a column's name to name its scaled copy.
 
     Returns
     -------
     pd.DataFrame
-        DataFrame with normalized columns added.
+        Copy of ``df`` with the scaled columns added.
     """
     df = df.copy()
 
@@ -244,7 +252,7 @@ def normalize_dataframe(
 
 
 def _get_config_method(column: str, config: ELTRConfig) -> str:
-    """Get normalization method from config based on column name."""
+    """Pick a column's method from config.normalization by substrings of its name."""
     col_lower = column.lower()
 
     if "spread" in col_lower:
@@ -268,23 +276,27 @@ def normalize_cross_contract(
     global_stats: bool = True,
 ) -> dict[str, pd.DataFrame]:
     """
-    Normalize column across multiple contracts.
+    Scale one column in each of several contracts' frames.
 
     Parameters
     ----------
-    dfs : dict[str, pd.DataFrame]
-        Dictionary mapping contract_id to DataFrame.
+    dfs : dict of str to pd.DataFrame
+        Frames keyed by contract ID; not modified.
     column : str
-        Column to normalize.
-    method : str
-        Normalization method.
-    global_stats : bool
-        Use global statistics across all contracts.
+        Column to scale.
+    method : str, default "zscore"
+        With ``global_stats``, one of "zscore", "minmax" or "percentile"
+        (the share of pooled values strictly below each value); otherwise
+        any normalize_series method.
+    global_stats : bool, default True
+        Use statistics of the values pooled over all frames instead of each
+        frame's own.
 
     Returns
     -------
-    dict[str, pd.DataFrame]
-        DataFrames with normalized column.
+    dict of str to pd.DataFrame
+        Copies of the frames with ``<column>_norm`` added; frames without
+        ``column`` are returned unchanged.
     """
     if global_stats:
         all_values = pd.concat([df[column] for df in dfs.values() if column in df.columns])

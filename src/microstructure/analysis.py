@@ -48,9 +48,10 @@ class MicrostructureMetrics:
     """
     Summary metrics for one contract.
 
-    Averages are taken over all observations of the contract; ``metrics``
-    holds the spread percentiles, spread collapse slope, liquidity
-    resilience and surge counts.
+    Averages are taken over all observations of the contract; `volatility`
+    is the mean of σ̂_t (rolling_volatility). `metrics` holds the spread
+    percentiles, spread collapse slope, liquidity resilience and surge
+    counts.
     """
 
     contract_id: ContractID
@@ -72,19 +73,16 @@ class MicrostructureAnalyzer:
     Parameters
     ----------
     config : ELTRConfig | None
-        Platform configuration. Uses global if None.
-    n_jobs : int
-        Number of parallel workers for dataset analysis.
-        Use -1 for all available cores, 1 for sequential processing.
-        Default uses config.pipeline.parallel_workers.
+        Platform configuration. Uses the global configuration if None.
+    n_jobs : int | None
+        Number of joblib workers for analyze_dataset: -1 for all cores, 1
+        for sequential processing, None for config.pipeline.parallel_workers.
     """
 
     def __init__(self, config: ELTRConfig | None = None, n_jobs: int | None = None):
-        """Initialize microstructure analyzer."""
         self.config = config or get_config()
         micro_config = self.config.microstructure
 
-        # Set parallel workers: parameter > config > default
         if n_jobs is not None:
             self.n_jobs = n_jobs
         else:
@@ -93,7 +91,7 @@ class MicrostructureAnalyzer:
         self.surge_config = micro_config.surge_detection
 
     def analyze_contract(self, contract: ContractTimeseries) -> MicrostructureMetrics:
-        """Analyze single contract microstructure."""
+        """Compute the summary metrics for one contract."""
         df = contract.data
         surge = self.surge_config
 
@@ -145,26 +143,30 @@ class MicrostructureAnalyzer:
         self, dataset: MarketDataset
     ) -> tuple[list[MicrostructureMetrics], pd.DataFrame]:
         """
-        Analyze entire dataset microstructure.
+        Compute the summary metrics for every contract in a dataset.
 
-        Uses parallel processing when joblib is available and n_jobs != 1.
-        Falls back to sequential processing otherwise. Individual contract
-        failures are logged and skipped rather than failing the entire batch.
+        Contracts are processed in parallel when joblib is installed, n_jobs
+        is not 1 and there is more than one contract. A contract whose
+        analysis raises is logged and left out.
+
+        Returns
+        -------
+        list[MicrostructureMetrics]
+            Metrics for each contract analyzed.
+        pd.DataFrame
+            The same metrics, one row per contract.
         """
         logger.info(f"Analyzing microstructure for {len(dataset)} contracts")
 
         contracts = list(dataset)
 
-        # Use parallel processing if available and configured
         if JOBLIB_AVAILABLE and self.n_jobs != 1 and len(contracts) > 1:
             logger.info(f"Using parallel processing with {self.n_jobs} workers")
             all_metrics = Parallel(n_jobs=self.n_jobs)(
                 delayed(self._safe_analyze_contract)(contract) for contract in contracts
             )
-            # Filter out None values from failed analyses
             all_metrics = [m for m in all_metrics if m is not None]
         else:
-            # Sequential fallback with error handling
             all_metrics = []
             for contract in contracts:
                 metrics = self._safe_analyze_contract(contract)
@@ -180,7 +182,7 @@ class MicrostructureAnalyzer:
 
     def _safe_analyze_contract(self, contract: ContractTimeseries) -> MicrostructureMetrics | None:
         """
-        Safely analyze a single contract, catching and logging errors.
+        Run analyze_contract, logging any exception and returning None.
 
         Parameters
         ----------
@@ -190,7 +192,7 @@ class MicrostructureAnalyzer:
         Returns
         -------
         MicrostructureMetrics | None
-            Metrics if successful, None if analysis failed.
+            Metrics, or None if the analysis raised.
         """
         try:
             return self.analyze_contract(contract)
@@ -199,7 +201,12 @@ class MicrostructureAnalyzer:
             return None
 
     def compute_category_aggregates(self, dataset: MarketDataset) -> pd.DataFrame:
-        """Compute aggregate microstructure stats by category."""
+        """
+        Compute spread, volume and σ̂_t statistics by category.
+
+        Observations are pooled across the category's contracts, so longer
+        contracts carry more weight.
+        """
         records = []
 
         for category in dataset.categories:
@@ -233,7 +240,7 @@ class MicrostructureAnalyzer:
         return pd.DataFrame(records)
 
     def _compute_liquidity_score(self, df: pd.DataFrame) -> float:
-        """Compute composite liquidity score."""
+        """Return the mean of the within-contract z-scores of volume and of 1 / spread."""
         components = []
 
         if "volume" in df.columns:
@@ -274,6 +281,6 @@ class MicrostructureAnalyzer:
 def analyze_microstructure(
     dataset: MarketDataset, config: ELTRConfig | None = None
 ) -> tuple[list[MicrostructureMetrics], pd.DataFrame]:
-    """Convenience function for microstructure analysis."""
+    """Compute per-contract microstructure metrics with MicrostructureAnalyzer."""
     analyzer = MicrostructureAnalyzer(config)
     return analyzer.analyze_dataset(dataset)

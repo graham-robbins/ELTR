@@ -1,7 +1,5 @@
 """
-Feature engineering module for ELTR platform.
-
-Provides feature extraction for prediction market timeseries.
+Per-minute feature extraction for contract timeseries.
 """
 
 from src.features.feature_engineering import (

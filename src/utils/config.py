@@ -1,8 +1,9 @@
 """
-Configuration management for ELTR prediction market analysis platform.
+Typed configuration for the pipeline.
 
-Provides centralized configuration loading, validation, and access patterns
-following production engineering standards.
+Each top-level section of ``config/default.yaml`` maps to a dataclass below.
+`load_config` builds an `ELTRConfig` from a YAML file, and `get_config` returns
+a process-wide instance loaded from the default file.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import yaml
 
 @dataclass
 class DataConfig:
-    """Data source configuration."""
+    """Paths to the Kalshi data; relative paths resolve against the working directory."""
 
     base_path: str = "data/kalshi/kalshi_data_pull_v2"
     csv_output: str = "csv_output"
@@ -56,7 +57,12 @@ class OutputConfig:
 
 @dataclass
 class CleaningConfig:
-    """Data cleaning parameters."""
+    """
+    Data cleaning parameters.
+
+    ``min_price`` and ``max_price`` are in cents, the unit of the source files.
+    ``max_spread_pct`` is a fraction, not a percentage.
+    """
 
     min_observations: int = 50
     winsorize_limits: tuple[float, float] = (0.01, 0.01)
@@ -68,7 +74,7 @@ class CleaningConfig:
     drop_zero_volume_only: bool = False
 
     def __post_init__(self):
-        """Validate configuration values."""
+        """Validate values and lowercase ``imputation_method``."""
         if self.min_observations < 0:
             raise ValueError(f"min_observations must be non-negative, got {self.min_observations}")
         if not (0 <= self.winsorize_limits[0] <= 0.5 and 0 <= self.winsorize_limits[1] <= 0.5):
@@ -86,19 +92,17 @@ class CleaningConfig:
         if self.max_gap_minutes <= 0:
             raise ValueError(f"max_gap_minutes must be positive, got {self.max_gap_minutes}")
         valid_methods = {"forward_fill", "backward_fill", "linear", "midpoint", "drop"}
-        # Normalize to lowercase and validate
         normalized_method = self.imputation_method.lower()
         if normalized_method not in valid_methods:
             raise ValueError(
                 f"imputation_method must be one of {valid_methods}, got {self.imputation_method}"
             )
-        # Store the normalized value for consistent usage
         object.__setattr__(self, "imputation_method", normalized_method)
 
 
 @dataclass
 class RollingWindowConfig:
-    """Rolling window parameters."""
+    """Windows, in observations, for the rolling return volatility features."""
 
     short: int = 5
     medium: int = 15
@@ -124,7 +128,7 @@ class VolatilityConfig:
     """Volatility calculation parameters."""
 
     min_periods: int = 3
-    annualization_factor: int = 525600
+    annualization_factor: int = 525600  # minutes per year
 
 
 @dataclass
@@ -153,7 +157,7 @@ class FeatureConfig:
 
 @dataclass
 class NormalizationConfig:
-    """Amplitude normalization settings for cross-contract analysis."""
+    """Normalization method per metric for cross-contract comparison."""
 
     spread: str = "zscore"
     volume: str = "percentile"
@@ -165,7 +169,11 @@ class NormalizationConfig:
 
 @dataclass
 class TimeBinningConfig:
-    """Time binning configuration for cross-contract plots."""
+    """
+    Time binning for cross-contract aggregation.
+
+    ``n_bins`` is the number of lifecycle bins used in the exported tables (50 in the paper).
+    """
 
     mode: str = "lifecycle"
     n_bins: int = 50
@@ -173,13 +181,11 @@ class TimeBinningConfig:
     event_window_hours_post: int = 4
 
     def __post_init__(self):
-        """Validate binning parameters."""
+        """Validate values and lowercase ``mode``."""
         valid_modes = {"lifecycle", "tts", "event_aligned", "calendar"}
-        # Normalize to lowercase and validate
         normalized_mode = self.mode.lower()
         if normalized_mode not in valid_modes:
             raise ValueError(f"mode must be one of {valid_modes}, got {self.mode}")
-        # Store the normalized value for consistent usage
         object.__setattr__(self, "mode", normalized_mode)
         if self.n_bins <= 0:
             raise ValueError(f"n_bins must be positive, got {self.n_bins}")
@@ -231,7 +237,7 @@ class SurgeDetectionConfig:
 
 @dataclass
 class RegimeDetectionConfig:
-    """Regime detection parameters."""
+    """Pre-game window and halftime buffer for `EventRegime`, not the six microstructure states."""
 
     pregame_hours: int = 24
     halftime_buffer_minutes: int = 15
@@ -239,19 +245,27 @@ class RegimeDetectionConfig:
 
 @dataclass
 class RegimeClassificationConfig:
-    """Microstructure regime classification thresholds."""
+    """
+    Thresholds for the six microstructure states (Section 3.2).
 
-    frozen_volume_threshold: float = 0.1
-    thin_spread_threshold: float = 0.15
-    active_volume_zscore: float = 1.5
-    burst_volatility_k: float = 2.5  # Section 3.2, Eq. 12: κ multiplier for volatility burst
-    burst_volume_multiplier: float = 1.5  # Section 3.2, Eq. 12: λ multiplier for volume condition
-    resolution_lifecycle_threshold: float = 0.90  # Section 3.2, Eq. 13: ℓ* threshold
-    resolution_spread_threshold: float = 0.05  # Section 3.2, Eq. 13: 5th percentile for spreads
-    resolution_volume_quantile: float = 0.25  # Section 3.2, Eq. 13: 25th percentile for volume
-    resolution_volatility_quantile: float = (
-        0.25  # Section 3.2, Eq. 13: 25th percentile for volatility
-    )
+    Notes
+    -----
+    The three Resolution Drift quantile levels apply per contract to its
+    minutes with positive volume. s̃* is the larger of the spread quantile and
+    0.05. That 0.05 floor and the rolling window W = 20 are not set here: they
+    are hard-coded in `compute_microstructure_regime` and
+    `MicrostructureRegimeFeatures`.
+    """
+
+    frozen_volume_threshold: float = 0.1  # θ_F, Eq. 8
+    thin_spread_threshold: float = 0.15  # θ_T, Eq. 9
+    active_volume_zscore: float = 1.5  # θ_A, Eq. 11
+    burst_volatility_k: float = 2.5  # κ, Eq. 12
+    burst_volume_multiplier: float = 1.5  # λ, Eq. 12
+    resolution_lifecycle_threshold: float = 0.90  # ℓ*, Eq. 13
+    resolution_spread_threshold: float = 0.05  # quantile level for s̃*, Eq. 13
+    resolution_volume_quantile: float = 0.25  # quantile level for v*, Eq. 13
+    resolution_volatility_quantile: float = 0.25  # quantile level for σ*, Eq. 13
 
 
 @dataclass
@@ -268,7 +282,7 @@ class MicrostructureConfig:
 
 @dataclass
 class FigsizeConfig:
-    """Figure size configuration."""
+    """Figure sizes as (width, height) in inches."""
 
     single: tuple[int, int] = (12, 6)
     quad: tuple[int, int] = (14, 10)
@@ -298,7 +312,7 @@ class PlotConfig:
 
 @dataclass
 class TimezoneConfig:
-    """Timezone configuration."""
+    """Timezone settings; `TimestampParser` ignores both and stores timestamps in UTC."""
 
     input: str = "UTC"
     output: str = "America/New_York"
@@ -322,9 +336,7 @@ class PipelineConfig:
 
 @dataclass
 class ELTRConfig:
-    """
-    Top-level configuration; one field per section of config/default.yaml.
-    """
+    """Top-level configuration; one field per section of ``config/default.yaml``."""
 
     data: DataConfig = field(default_factory=DataConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
@@ -343,7 +355,7 @@ class ELTRConfig:
 
 
 def _parse_nested_config(data: dict[str, Any], config_class: type) -> Any:
-    """Parse nested configuration dictionaries into dataclass instances."""
+    """Build ``config_class`` from ``data``, recursing into nested dataclass fields."""
     if not isinstance(data, dict):
         return data
 
@@ -367,22 +379,28 @@ def _parse_nested_config(data: dict[str, Any], config_class: type) -> Any:
 
 def load_config(config_path: str | Path | None = None) -> ELTRConfig:
     """
-    Load configuration from YAML file.
+    Load configuration from a YAML file.
+
+    Sections and keys that the file omits keep their dataclass defaults.
 
     Parameters
     ----------
     config_path : str | Path | None
-        Path to configuration file. If None, uses default config.
+        YAML file to read; ``config/default.yaml`` in the repository root if None.
 
     Returns
     -------
     ELTRConfig
-        Loaded and validated configuration object.
+        The configuration.
 
     Raises
     ------
     FileNotFoundError
-        If specified config file does not exist.
+        If the file does not exist.
+    TypeError
+        If a section contains a key that its dataclass does not define.
+    ValueError
+        If a value fails its section's validation.
     """
     if config_path is None:
         project_root = Path(__file__).parent.parent.parent
@@ -466,14 +484,15 @@ _global_config: ELTRConfig | None = None
 
 def get_config() -> ELTRConfig:
     """
-    Get global configuration instance.
+    Return the process-wide configuration.
 
-    Loads default configuration on first access.
+    The first call loads ``config/default.yaml`` unless `set_config` has been
+    called.
 
     Returns
     -------
     ELTRConfig
-        Global configuration object.
+        The process-wide configuration.
     """
     global _global_config
     if _global_config is None:
@@ -483,12 +502,12 @@ def get_config() -> ELTRConfig:
 
 def set_config(config: ELTRConfig) -> None:
     """
-    Set global configuration instance.
+    Replace the process-wide configuration returned by `get_config`.
 
     Parameters
     ----------
     config : ELTRConfig
-        Configuration to set as global.
+        New process-wide configuration.
     """
     global _global_config
     _global_config = config

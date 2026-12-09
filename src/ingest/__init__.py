@@ -1,7 +1,5 @@
 """
-Data ingestion module for ELTR platform.
-
-Provides loaders for Kalshi prediction market data.
+Loading of Kalshi contract CSVs and metadata.
 """
 
 from src.ingest.kalshi_loader import (

@@ -1,11 +1,6 @@
 """
-Integration tests for the ELTR pipeline.
-
-These tests verify the full pipeline flow from data processing
-through feature engineering and microstructure analysis.
-
-Run tests with: pytest tests/test_integration.py -v
-After installing package with: pip install -e .
+Integration tests: cleaning, feature engineering and microstructure analysis
+run in sequence on synthetic contracts.
 """
 
 import numpy as np
@@ -22,15 +17,13 @@ class TestFullPipeline:
     """Integration tests for the complete pipeline."""
 
     def test_pipeline_single_contract(self, sample_contract, config):
-        """Test full pipeline on a single contract."""
-        # Clean
+        """Test that one contract yields features and finite spread and volume metrics."""
         cleaner = DataCleaner(config)
         cleaned_contract, clean_stats = cleaner.clean_contract(sample_contract)
 
         assert cleaned_contract.n_observations > 0
         assert clean_stats.original_rows == sample_contract.n_observations
 
-        # Feature engineering
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(cleaned_contract)
 
@@ -38,7 +31,6 @@ class TestFullPipeline:
         assert "volatility_short" in featured_contract.data.columns
         assert "spread" in featured_contract.data.columns
 
-        # Microstructure analysis
         analyzer = MicrostructureAnalyzer(config, n_jobs=1)
         metrics = analyzer.analyze_contract(featured_contract)
 
@@ -47,15 +39,13 @@ class TestFullPipeline:
         assert not np.isnan(metrics.avg_volume)
 
     def test_pipeline_dataset(self, sample_dataset, config):
-        """Test full pipeline on a dataset with multiple contracts."""
-        # Clean
+        """Test that a three-contract dataset yields one summary row per contract."""
         cleaner = DataCleaner(config)
         cleaned_dataset, clean_stats = cleaner.clean_dataset(sample_dataset)
 
         assert len(cleaned_dataset) > 0
         assert len(clean_stats) > 0
 
-        # Feature engineering
         engineer = FeatureEngineer(config)
         featured_dataset = engineer.engineer_dataset(cleaned_dataset)
 
@@ -63,7 +53,6 @@ class TestFullPipeline:
         for contract in featured_dataset:
             assert "pct_return" in contract.data.columns
 
-        # Microstructure analysis
         analyzer = MicrostructureAnalyzer(config, n_jobs=1)
         all_metrics, summary_df = analyzer.analyze_dataset(featured_dataset)
 
@@ -71,11 +60,10 @@ class TestFullPipeline:
         assert len(summary_df) == len(featured_dataset)
         assert "contract_id" in summary_df.columns
 
-    def test_pipeline_with_empty_contract_filtered(self, config):
-        """Test that contracts with too few observations are filtered."""
+    def test_pipeline_drops_contract_below_min_observations(self, config):
+        """Test that a three-row contract is dropped when min_observations is 10."""
         config.cleaning.min_observations = 10
 
-        # Create contract with very few observations
         df = pd.DataFrame(
             {
                 "price_c": [50.0, 51.0, 52.0],
@@ -98,19 +86,16 @@ class TestFullPipeline:
         cleaner = DataCleaner(config)
         cleaned_dataset, _ = cleaner.clean_dataset(dataset)
 
-        # Contract should be filtered out due to insufficient observations
         assert len(cleaned_dataset) == 0
 
-    def test_pipeline_preserves_metadata(self, sample_contract, config):
-        """Test that contract metadata is preserved through the pipeline."""
-        # Clean
+    def test_pipeline_preserves_contract_id_and_category(self, sample_contract, config):
+        """Test that contract_id and category survive cleaning and feature engineering."""
         cleaner = DataCleaner(config)
         cleaned_contract, _ = cleaner.clean_contract(sample_contract)
 
         assert cleaned_contract.contract_id == sample_contract.contract_id
         assert cleaned_contract.category == sample_contract.category
 
-        # Feature engineering
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(cleaned_contract)
 
@@ -122,7 +107,7 @@ class TestCleaningIntegration:
     """Integration tests for the cleaning module."""
 
     def test_cleaning_handles_missing_values(self, df_with_nans, config):
-        """Test that cleaning properly handles missing values."""
+        """Test that cleaning imputes missing values and leaves fewer NaN prices."""
         contract = ContractTimeseries(
             contract_id="NAN_CONTRACT",
             category="Sports",
@@ -132,13 +117,11 @@ class TestCleaningIntegration:
         cleaner = DataCleaner(config)
         cleaned_contract, stats = cleaner.clean_contract(contract)
 
-        # Should have imputed some values
         assert stats.nulls_imputed > 0
-        # Price column should have fewer NaNs after cleaning
         assert cleaned_contract.data["price_c"].isna().sum() < df_with_nans["price_c"].isna().sum()
 
     def test_cleaning_handles_extreme_values(self, df_with_extreme_values, config):
-        """Test that cleaning properly handles extreme values."""
+        """Test that prices of 0 and 100 are clipped to [min_price, max_price]."""
         contract = ContractTimeseries(
             contract_id="EXTREME_CONTRACT",
             category="Sports",
@@ -148,7 +131,6 @@ class TestCleaningIntegration:
         cleaner = DataCleaner(config)
         cleaned_contract, stats = cleaner.clean_contract(contract)
 
-        # Prices should be clipped to valid range
         assert cleaned_contract.data["price_c"].min() >= config.cleaning.min_price
         assert cleaned_contract.data["price_c"].max() <= config.cleaning.max_price
 
@@ -157,7 +139,7 @@ class TestFeatureEngineeringIntegration:
     """Integration tests for feature engineering."""
 
     def test_all_features_computed(self, sample_contract, config):
-        """Test that all expected features are computed."""
+        """Test that return, volatility, volume and spread columns are all present."""
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(sample_contract)
 
@@ -174,18 +156,15 @@ class TestFeatureEngineeringIntegration:
             assert feature in featured_contract.data.columns, f"Missing feature: {feature}"
 
     def test_feature_values_valid(self, sample_contract, config):
-        """Test that computed feature values are valid."""
+        """Test a NaN first return, non-negative spreads and bid <= midpoint <= ask."""
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(sample_contract)
 
-        # Returns should have first value NaN (no previous price)
         assert pd.isna(featured_contract.data["pct_return"].iloc[0])
 
-        # Spreads should be non-negative
         spread_valid = featured_contract.data["spread"].dropna()
         assert (spread_valid >= 0).all()
 
-        # Midpoint should be between bid and ask
         df = featured_contract.data
         valid_mask = df["midpoint"].notna() & df["yes_bid_c"].notna() & df["yes_ask_c"].notna()
         if valid_mask.any():
@@ -197,16 +176,13 @@ class TestMicrostructureIntegration:
     """Integration tests for microstructure analysis."""
 
     def test_analysis_produces_metrics(self, sample_contract, config):
-        """Test that microstructure analysis produces valid metrics."""
-        # First add features
+        """Test that analyze_contract returns float spread and volume and a surge count."""
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(sample_contract)
 
-        # Then analyze
         analyzer = MicrostructureAnalyzer(config, n_jobs=1)
         metrics = analyzer.analyze_contract(featured_contract)
 
-        # Check key metrics are present and valid
         assert metrics.contract_id == sample_contract.contract_id
         assert isinstance(metrics.avg_spread, float)
         assert isinstance(metrics.avg_volume, float)
@@ -214,15 +190,13 @@ class TestMicrostructureIntegration:
         assert metrics.surge_count >= 0
 
     def test_category_aggregates(self, sample_dataset, config):
-        """Test category aggregate computation."""
-        # Clean and feature engineer
+        """Test that category aggregates include n_contracts and avg_spread per category."""
         cleaner = DataCleaner(config)
         cleaned_dataset, _ = cleaner.clean_dataset(sample_dataset)
 
         engineer = FeatureEngineer(config)
         featured_dataset = engineer.engineer_dataset(cleaned_dataset)
 
-        # Compute aggregates
         analyzer = MicrostructureAnalyzer(config, n_jobs=1)
         category_df = analyzer.compute_category_aggregates(featured_dataset)
 
@@ -233,14 +207,13 @@ class TestMicrostructureIntegration:
 
 
 class TestLifecycleIntegration:
-    """Integration tests for lifecycle features and post-resolution filtering."""
+    """Integration tests for lifecycle and microstructure state columns."""
 
     def test_lifecycle_features_in_pipeline(self, sample_contract, config):
         """Test that lifecycle features are computed in the pipeline."""
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(sample_contract)
 
-        # Check lifecycle columns exist
         assert "tsl_hours" in featured_contract.data.columns
         assert "tts_hours" in featured_contract.data.columns
         assert "lifecycle_ratio" in featured_contract.data.columns
@@ -250,12 +223,11 @@ class TestLifecycleIntegration:
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(sample_contract)
 
-        # Check microstructure columns exist
         assert "microstructure_state" in featured_contract.data.columns
         assert "microstructure_state_name" in featured_contract.data.columns
 
-    def test_post_resolution_data_handled(self, config):
-        """Test that post-resolution observations are properly handled."""
+    def test_tts_hours_nonnegative_with_default_settlement(self, config):
+        """Test that tts_hours is non-negative when settlement defaults to the last observation."""
         import numpy as np
 
         np.random.seed(42)
@@ -290,9 +262,6 @@ class TestLifecycleIntegration:
         engineer = FeatureEngineer(config)
         featured_contract = engineer.engineer_features(contract)
 
-        # All tts_hours values should be >= 0 (post-resolution filtered)
-        # Note: If no explicit settlement time is set, it defaults to the last observation
-        # so all tts_hours should be >= 0
         if "tts_hours" in featured_contract.data.columns:
             assert (featured_contract.data["tts_hours"] >= 0).all()
 
@@ -301,15 +270,13 @@ class TestParallelProcessing:
     """Tests for parallel processing functionality."""
 
     def test_parallel_vs_sequential_same_results(self, sample_dataset, config):
-        """Test that parallel and sequential processing produce same results."""
-        # Clean and feature engineer
+        """Test that n_jobs=1 and n_jobs=2 give the same per-contract average spread."""
         cleaner = DataCleaner(config)
         cleaned_dataset, _ = cleaner.clean_dataset(sample_dataset)
 
         engineer = FeatureEngineer(config)
         featured_dataset = engineer.engineer_dataset(cleaned_dataset)
 
-        # Sequential
         analyzer_seq = MicrostructureAnalyzer(config, n_jobs=1)
         metrics_seq, df_seq = analyzer_seq.analyze_dataset(featured_dataset)
 

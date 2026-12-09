@@ -1,8 +1,5 @@
 """
-Unit tests for ingestion module.
-
-Run tests with: pytest tests/test_ingest.py -v
-After installing package with: pip install -e .
+Unit tests for src.ingest and the MarketDataset container.
 """
 
 import pandas as pd
@@ -22,7 +19,7 @@ class TestTimestampParser:
     """Tests for TimestampParser class."""
 
     def test_parse_utc_timestamps(self):
-        """Test parsing UTC timestamp strings."""
+        """Test that UTC timestamp strings parse to timezone-aware timestamps."""
         parser = TimestampParser()
         series = pd.Series(
             [
@@ -36,7 +33,7 @@ class TestTimestampParser:
         assert result[0].tzinfo is not None
 
     def test_parse_handles_invalid(self):
-        """Test parsing handles invalid timestamps."""
+        """Test that unparseable and missing timestamps become NaT."""
         parser = TimestampParser()
         series = pd.Series(["invalid", "2024-01-01 12:00:00+00:00", None])
         result = parser.parse(series)
@@ -46,20 +43,20 @@ class TestTimestampParser:
         assert pd.isna(result[2])
 
     def test_timezone_conversion(self):
-        """Test timezone conversion to Eastern."""
+        """Test that to_eastern converts 17:00 UTC to 12:00 Eastern Standard Time."""
         parser = TimestampParser(output_tz="America/New_York")
-        series = pd.Series(["2024-01-01 17:00:00+00:00"])  # 5 PM UTC
+        series = pd.Series(["2024-01-01 17:00:00+00:00"])
         result = parser.parse(series)
         eastern = parser.to_eastern(result)
 
-        assert eastern[0].hour == 12  # 12 PM Eastern in winter
+        assert eastern[0].hour == 12
 
 
 class TestSchemaValidator:
     """Tests for SchemaValidator class."""
 
     def test_validate_timeseries_columns(self):
-        """Test timeseries DataFrame validation."""
+        """Test that validate_timeseries returns a flag and a list of missing columns."""
         config = load_config()
         validator = SchemaValidator(config.data.schema_path)
 
@@ -83,7 +80,7 @@ class TestContractLoader:
     """Tests for ContractLoader class."""
 
     def test_detect_frequency_minute(self):
-        """Test frequency detection for minute data."""
+        """Test that one-minute spacing is detected as MINUTE."""
         config = load_config()
         parser = TimestampParser()
         loader = ContractLoader(config, parser)
@@ -99,7 +96,7 @@ class TestContractLoader:
         assert freq == DataFrequency.MINUTE
 
     def test_detect_frequency_daily(self):
-        """Test frequency detection for daily data."""
+        """Test that one-day spacing is detected as DAY."""
         config = load_config()
         parser = TimestampParser()
         loader = ContractLoader(config, parser)
@@ -116,10 +113,10 @@ class TestContractLoader:
 
 
 class TestKalshiDataLoader:
-    """Tests for main KalshiDataLoader class."""
+    """Tests for KalshiDataLoader."""
 
     def test_loader_initialization(self):
-        """Test loader initializes correctly."""
+        """Test that the loader holds its config, schema validator and timestamp parser."""
         config = load_config()
         loader = KalshiDataLoader(config)
 
@@ -128,7 +125,7 @@ class TestKalshiDataLoader:
         assert loader.timestamp_parser is not None
 
     def test_get_available_contracts(self):
-        """Test listing available contracts."""
+        """Test that the contract listing is a DataFrame with contract_id and category."""
         config = load_config()
         loader = KalshiDataLoader(config)
 
@@ -144,7 +141,7 @@ class TestMarketDataset:
     """Tests for MarketDataset container."""
 
     def test_empty_dataset(self):
-        """Test empty dataset properties."""
+        """Test that an empty dataset has no contracts, categories or IDs."""
         dataset = MarketDataset()
 
         assert len(dataset) == 0
@@ -152,7 +149,7 @@ class TestMarketDataset:
         assert dataset.contract_ids == []
 
     def test_filter_by_category(self):
-        """Test category filtering."""
+        """Test that filter_by_category keeps only the contracts in that category."""
         from src.utils.types import ContractTimeseries
 
         dataset = MarketDataset()

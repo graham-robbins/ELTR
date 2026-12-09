@@ -19,7 +19,7 @@ from src.utils.types import ContractTimeseries, MarketDataset
 
 logger = get_logger("export")
 
-# Section 3.2 order; the column order of every state table and figure.
+# Section 3.2 order, which fixes the column order of the exported state tables.
 STATE_NAMES = [
     "frozen",
     "thin",
@@ -45,11 +45,12 @@ def _column_mean(df: pd.DataFrame, col: str) -> float:
 
 class MetricsExporter:
     """
-    Computes and exports:
-    - Contract-level summary metrics (one row per contract)
-    - Category-level summary metrics (aggregated from the contract rows)
-    - Lifecycle-binned metrics and state counts
-    - The pooled regime transition matrix
+    Build the contract, category, lifecycle and transition tables.
+
+    Parameters
+    ----------
+    config : ELTRConfig, optional
+        Pipeline configuration; defaults to get_config().
     """
 
     def __init__(self, config: ELTRConfig | None = None):
@@ -57,10 +58,28 @@ class MetricsExporter:
 
     def contract_row(self, contract: ContractTimeseries) -> dict:
         """
-        Summary metrics for a single contract.
+        Return one row of the contract summary table.
 
-        Regime entropy is normalized by log2 of the number of states observed
-        (Section 3.5), so it lies in [0, 1].
+        Parameters
+        ----------
+        contract : ContractTimeseries
+            Contract with features and microstructure states.
+
+        Returns
+        -------
+        dict
+            Duration from first to last record in hours; means of spread,
+            spread_pct, volume and rolling_volatility; total volume; maximum
+            volatility; normalized regime entropy H^norm (Section 3.5, Eq. 20);
+            the dominant state; ``pct_<state>``, the percentage of observations
+            in each state; and ``lifecycle_<metric>_<phase>``, the median of
+            spread, volume and rolling_volatility over each quarter of the
+            lifecycle, [0, 0.25) to [0.75, 1).
+
+        Notes
+        -----
+        H^norm is set to 0 when only one state is observed, where Eq. 20 is
+        0/0.
         """
         df = contract.data
         duration_hours = 0.0
@@ -115,8 +134,23 @@ class MetricsExporter:
         output_path: Path | str,
     ) -> pd.DataFrame:
         """
-        Aggregate contract rows by category (Table 1): contract-weighted means
-        of the contract-level averages, and the median contract duration.
+        Aggregate the contract summary by category and write it as CSV (Table 1).
+
+        Each contract counts once: spread, volume, volatility, regime entropy
+        and state shares are means of the contract-level values, and duration
+        is the median contract duration.
+
+        Parameters
+        ----------
+        contract_summary : pd.DataFrame
+            Rows from contract_row.
+        output_path : Path or str
+            CSV destination; parent directories are created.
+
+        Returns
+        -------
+        pd.DataFrame
+            One row per category.
         """
         pct_cols = [
             f"pct_{state}" for state in STATE_NAMES if f"pct_{state}" in contract_summary.columns
@@ -148,10 +182,28 @@ class MetricsExporter:
         n_bins: int = 50,
     ) -> pd.DataFrame:
         """
-        Lifecycle-binned metrics by category, plus pooled rows (category "All").
+        Write cross-contract statistics of per-bin medians as CSV (Figure 1).
 
-        For each contract and bin the metric's median is taken; each row then
-        summarizes those contract medians across the category's contracts.
+        For each contract and lifecycle bin the median of spread, volume and
+        rolling_volatility is taken. Each output row summarizes those medians
+        across one category's contracts, or across all contracts (category
+        "All"): median, mean, population standard deviation, 25th and 75th
+        percentiles, and ``_n``, the number of contracts with a value. Every
+        category has all ``n_bins`` rows; ``lifecycle_ratio`` is the bin
+        midpoint.
+
+        Parameters
+        ----------
+        dataset : MarketDataset
+            Contracts with a lifecycle_ratio column; others are skipped.
+        output_path : Path or str
+            CSV destination; parent directories are created.
+        n_bins : int, default 50
+            Number of equal-width lifecycle bins.
+
+        Returns
+        -------
+        pd.DataFrame
         """
         logger.info(f"Computing lifecycle-binned metrics with {n_bins} bins")
 
@@ -201,7 +253,24 @@ class MetricsExporter:
         output_path: Path | str,
         n_bins: int = 50,
     ) -> pd.DataFrame:
-        """Observation counts by category, lifecycle bin and state (Figure 2)."""
+        """
+        Write state counts by category and lifecycle bin as CSV (Figure 2).
+
+        Parameters
+        ----------
+        dataset : MarketDataset
+            Contracts with lifecycle_ratio and microstructure_state_name
+            columns; others are skipped.
+        output_path : Path or str
+            CSV destination; parent directories are created.
+        n_bins : int, default 50
+            Number of equal-width lifecycle bins.
+
+        Returns
+        -------
+        pd.DataFrame
+            One row per category and populated bin, one column per state.
+        """
         counts = []
         for contract in dataset:
             df = contract.data
@@ -225,10 +294,26 @@ class MetricsExporter:
         output_path: Path | str,
     ) -> pd.DataFrame:
         """
-        First-order transition matrices (Section 3.4, Eq. 17): counts of
-        adjacent state pairs within each contract, row-normalized, pooled over
-        all contracts (category "All") and within each category. Rows and
-        columns cover the states observed anywhere in the dataset.
+        Write first-order transition matrices as CSV (Section 3.4, Eq. 17).
+
+        Adjacent state pairs are counted within each contract and pooled over
+        all contracts (category "All") and within each category, then each
+        row is normalized to sum to one. Rows and columns cover the states
+        observed anywhere in the dataset; a row with no transitions is all
+        zeros.
+
+        Parameters
+        ----------
+        dataset : MarketDataset
+            Contracts with a microstructure_state_name column; others are
+            skipped.
+        output_path : Path or str
+            CSV destination; parent directories are created.
+
+        Returns
+        -------
+        pd.DataFrame
+            Columns category, from_state and one column per observed state.
         """
         logger.info("Computing regime transition matrix")
 

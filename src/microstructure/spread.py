@@ -1,14 +1,12 @@
 """
-Spread summary statistics used in the per-contract microstructure summary.
+Spread statistics for the per-contract microstructure summary.
 
 Definitions:
-    Spread Collapse Slope = OLS coefficient of log(spread) on lifecycle_ratio
-        Log transform captures proportional spread tightening. Requires at
-        least 10 observations with spread > 0; longer series are sampled at
-        200 evenly spaced points.
+    Spread Collapse Slope: OLS slope of log(s_t) on ℓ_t, so a negative value
+        means the spread narrows proportionally over the lifecycle.
 
-    Spread Percentiles = quantiles of the spread series (default 10, 25, 50,
-        75 and 90).
+    Spread Percentiles: the 10th, 25th, 50th, 75th and 90th percentiles of
+        s_t by default.
 """
 
 from __future__ import annotations
@@ -22,26 +20,26 @@ def compute_spread_collapse_slope(
     lifecycle_col: str = "lifecycle_ratio",
 ) -> dict[str, float]:
     """
-    OLS slope of log(spread) over the contract lifecycle.
-
-    Definition:
-        Spread Collapse Slope = OLS coefficient of log(spread) ~ lifecycle_ratio
-
-        Uses simple OLS regression. Log transform captures proportional changes
-        in spread. Sampled at N=200 evenly spaced points. Requires minimum 10
-        valid observations with spread > 0.
+    Compute the OLS slope of log(spread) on the lifecycle ratio.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with spread and lifecycle_ratio columns.
-    lifecycle_col : str
+        DataFrame with spread and lifecycle columns.
+    lifecycle_col : str, default "lifecycle_ratio"
         Lifecycle column name.
 
     Returns
     -------
     dict[str, float]
-        Slope estimate.
+        {"spread_collapse_slope": slope}. The slope is NaN if either column
+        is missing, fewer than 10 rows are valid (finite lifecycle value,
+        finite positive spread) or the lifecycle values are constant.
+
+    Notes
+    -----
+    With more than 200 valid rows, the fit uses 200 of them evenly spaced
+    by position.
     """
     if "spread" not in df.columns or lifecycle_col not in df.columns:
         return {"spread_collapse_slope": np.nan}
@@ -56,7 +54,6 @@ def compute_spread_collapse_slope(
     if len(spread) < 10:
         return {"spread_collapse_slope": np.nan}
 
-    # Sample at most 200 evenly spaced points
     N = 200
     if len(spread) > N:
         idx = np.linspace(0, len(spread) - 1, N).astype(int)
@@ -78,25 +75,19 @@ def compute_spread_percentiles(
     percentiles: list[float] | None = None,
 ) -> dict[str, float]:
     """
-    Compute spread percentile statistics.
-
-    Definition:
-        Spread percentiles = distribution quantiles of spread
-
-        Default percentiles [10, 25, 50, 75, 90] capture the full
-        distribution shape for statistical summary.
+    Compute percentiles of the spread, ignoring missing values.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with spread data.
+        DataFrame with a spread column.
     percentiles : list[float] | None
-        Percentiles to compute.
+        Quantile levels in [0, 1]. Defaults to [0.1, 0.25, 0.5, 0.75, 0.9].
 
     Returns
     -------
     dict[str, float]
-        Percentile values.
+        spread_p{100 * level} for each level; empty without a spread column.
     """
     if "spread" not in df.columns:
         return {}

@@ -3,26 +3,17 @@ Depth and liquidity resilience measures.
 
 Definitions:
     Depth Resilience:
-        R_t = N_negative / (N_positive + N_negative)  over window W (default W=10)
-        where:
-            Δspread_t = spread_t - spread_{t-1}
-            N_negative = count(Δspread < 0) in window
-            N_positive = count(Δspread > 0) in window
-        Returns NaN if window has fewer than 2 observations or all changes are zero.
-        Range: [0, 1] where 1 = all spread changes were decreases (high resilience).
+        R_t = N_neg / (N_pos + N_neg) over the last W spread changes
+        Δs_t = s_t - s_{t-1} (default W = 10), where N_neg and N_pos count
+        decreases and increases. R_t lies in [0, 1]; 1 means every nonzero
+        change in the window was a decrease.
 
-    Liquidity Resilience (Shock-Recovery):
-        Shock event: spread_t > Q_{0.95}(spread) AND spread_{t-1} <= Q_{0.95}(spread)
-        where Q_p denotes the p-th quantile computed over the full spread series.
-        Median baseline: M = median(spread) computed over full series.
-        Recovery: first timestamp t' in [t, t + 30 min] where spread_{t'} <= M.
-        Recovery time: (t' - t) in minutes.
-        Shocks without recovery within window are excluded from recovery time statistics.
-
-    Recovery Rate:
-        recovery_rate = |{shocks with recovery}| / |{all shocks}|
-        A shock is considered recovered if any observation within recovery_window_minutes
-        satisfies spread <= median_spread. If shock_count = 0, recovery_rate = 1.0.
+    Liquidity Resilience:
+        A shock starts at t when s_t > τ and s_{t-1} is not above τ, where
+        τ = Q_0.95(s) over the whole series by default. The shock recovers at
+        the first t' in [t, t + 30 min] (default window) with
+        s_{t'} <= median(s); its recovery time is t' - t in minutes.
+        recovery_rate is the share of shocks that recover.
 """
 
 from __future__ import annotations
@@ -36,37 +27,25 @@ def compute_depth_resilience(
     window: int = 10,
 ) -> pd.Series:
     """
-    Compute depth resilience metric.
-
-    Definition:
-        Δspread_t = spread_t - spread_{t-1}
-        For each rolling window of size W (default 10):
-            N_positive = |{i : Δspread_i > 0}|  (spread increases)
-            N_negative = |{i : Δspread_i < 0}|  (spread decreases)
-            R_t = N_negative / (N_positive + N_negative)
-
-        Edge cases:
-            - If window contains fewer than 2 observations: R_t = NaN
-            - If N_positive + N_negative = 0 (all changes are exactly zero): R_t = NaN
-            - If spread column missing: returns Series of NaN
-
-        Range: [0, 1]
-        Interpretation: proportion of spread changes that were decreases (tightening).
-        Higher values indicate the spread tends to decrease more often than increase,
-        suggesting faster recovery from widening. This is a statistical proxy for
-        resilience, not a direct measure of order book depth recovery.
+    Compute the rolling share of spread changes that are decreases.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with spread data.
-    window : int
-        Analysis window.
+        DataFrame with a spread column.
+    window : int, default 10
+        Number of spread changes in each window.
 
     Returns
     -------
     pd.Series
-        Depth resilience scores (0 to 1).
+        R_t in [0, 1]. NaN where the window has a missing spread change or
+        no nonzero change, and everywhere if there is no spread column.
+
+    Notes
+    -----
+    High values mean the spread narrows more often than it widens. This is
+    a statistical proxy for resilience, not a measure of order book depth.
     """
     if "spread" not in df.columns:
         return pd.Series(np.nan, index=df.index)
@@ -84,53 +63,30 @@ def compute_liquidity_resilience(
     recovery_window_minutes: int = 30,
 ) -> dict[str, float]:
     """
-    Compute liquidity resilience via spread-shock recovery time.
-
-    Definition:
-        Let S = {spread_t} be the spread time series.
-        Q_p = p-th quantile of S (computed over full series)
-        M = median(S) (computed over full series)
-
-        Shock threshold: τ = Q_{shock_threshold_quantile} (default Q_{0.95})
-
-        Shock onset detection:
-            shock_t = True if (spread_t > τ) AND (spread_{t-1} <= τ)
-            This identifies transitions into the shocked state, not all shocked observations.
-
-        Recovery detection:
-            For each shock onset at time t, examine window [t, t + recovery_window_minutes].
-            Recovery occurs at first t' in window where spread_{t'} <= M.
-            Recovery time = (t' - t) converted to minutes.
-            If no such t' exists within window, shock is considered unrecovered.
-
-        Output metrics:
-            shock_count = total number of shock onset events
-            median_recovery_minutes = median of recovery times (excluding unrecovered)
-            mean_recovery_minutes = mean of recovery times (excluding unrecovered)
-            recovery_rate = (# recovered shocks) / shock_count
-
-        Edge cases:
-            - If len(df) < 20 or spread column missing: returns zeros/NaN
-            - If shock_count = 0: recovery_rate = 1.0 (perfect resilience by convention)
-            - Shocks with < 2 observations in window are skipped
+    Compute how quickly the spread returns to its median after a shock.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with spread and DatetimeIndex.
-    shock_threshold_quantile : float
-        Quantile threshold for shock detection (default 0.95).
-    recovery_window_minutes : int
-        Maximum window to measure recovery (default 30).
+        DataFrame with a spread column and a DatetimeIndex.
+    shock_threshold_quantile : float, default 0.95
+        Quantile of the spread that sets the shock threshold τ.
+    recovery_window_minutes : int, default 30
+        Time allowed for recovery after each shock onset.
 
     Returns
     -------
     dict[str, float]
-        Recovery metrics:
-        - shock_count: Number of detected shock events
-        - median_recovery_minutes: Median time to recover
-        - mean_recovery_minutes: Mean recovery time
-        - recovery_rate: Proportion of shocks that recovered (0-1)
+        shock_count, the number of shock onsets; median_recovery_minutes and
+        mean_recovery_minutes over the shocks that recovered; recovery_rate,
+        the share of shocks that recovered.
+
+    Notes
+    -----
+    With fewer than 20 rows or no spread column, shock_count is 0 and the
+    other values are NaN. With no shocks, recovery_rate is 1.0 by
+    convention. A shock with fewer than 2 observations in its window counts
+    as unrecovered.
     """
     if "spread" not in df.columns or len(df) < 20:
         return {
@@ -144,7 +100,6 @@ def compute_liquidity_resilience(
     median_spread = spread.median()
     shock_threshold = spread.quantile(shock_threshold_quantile)
 
-    # Identify shock events
     shock_mask = spread > shock_threshold
     shock_starts = shock_mask & ~shock_mask.shift(1, fill_value=False)
     shock_indices = df.index[shock_starts]
@@ -154,7 +109,7 @@ def compute_liquidity_resilience(
             "shock_count": 0,
             "median_recovery_minutes": np.nan,
             "mean_recovery_minutes": np.nan,
-            "recovery_rate": 1.0,  # No shocks = perfect resilience
+            "recovery_rate": 1.0,
         }
 
     recovery_times = []

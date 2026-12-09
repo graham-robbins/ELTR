@@ -1,5 +1,5 @@
 """
-Data cleaning, validation and imputation for prediction market timeseries.
+Cleaning, imputation and validation of contract timeseries.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ logger = get_logger("clean")
 
 
 class ImputationMethod(Enum):
-    """Available imputation strategies."""
+    """Imputation strategies for `Imputer`; MIDPOINT falls back to forward fill."""
 
     FORWARD_FILL = auto()
     BACKWARD_FILL = auto()
@@ -32,7 +32,7 @@ class ImputationMethod(Enum):
 
 
 class ValidationResult:
-    """Container for validation results."""
+    """Outcome of a validation check; truthy when valid."""
 
     def __init__(self, is_valid: bool, errors: list[str] | None = None):
         self.is_valid = is_valid
@@ -49,7 +49,12 @@ class ValidationResult:
 
 @dataclass
 class CleaningStats:
-    """Statistics from cleaning operations."""
+    """
+    Per-contract counts from `DataCleaner.clean_contract`.
+
+    ``nulls_imputed``, ``outliers_winsorized`` and ``invalid_prices_fixed``
+    count cells, not rows.
+    """
 
     original_rows: int
     final_rows: int
@@ -60,6 +65,7 @@ class CleaningStats:
 
     @property
     def removal_pct(self) -> float:
+        """Rows removed as a percentage of ``original_rows``."""
         if self.original_rows == 0:
             return 0.0
         return 100 * self.rows_removed / self.original_rows
@@ -70,12 +76,12 @@ class DataValidator(ABC):
 
     @abstractmethod
     def validate(self, df: pd.DataFrame) -> ValidationResult:
-        """Validate DataFrame and return result."""
+        """Check ``df`` and return the result."""
         pass
 
 
 class PriceValidator(DataValidator):
-    """Validates price data is within bounds."""
+    """Check that columns whose name contains ``price`` lie in [min_price, max_price]."""
 
     def __init__(self, min_price: float = 0, max_price: float = 100):
         self.min_price = min_price
@@ -105,7 +111,12 @@ class PriceValidator(DataValidator):
 
 
 class SpreadValidator(DataValidator):
-    """Validates bid-ask spread is reasonable."""
+    """
+    Flag rows where (ask - bid) / bid exceeds ``max_spread_pct``.
+
+    The spread is relative to the bid, not to the midprice as in the paper's
+    relative spread s̃_t.
+    """
 
     def __init__(self, max_spread_pct: float = 0.5):
         self.max_spread_pct = max_spread_pct
@@ -133,7 +144,11 @@ class SpreadValidator(DataValidator):
 
 
 class TimestampValidator(DataValidator):
-    """Validates timestamp data quality."""
+    """
+    Check that the index is a sorted ``DatetimeIndex`` without nulls.
+
+    ``max_gap_minutes`` is stored but not checked.
+    """
 
     def __init__(self, max_gap_minutes: int = 60):
         self.max_gap_minutes = max_gap_minutes
@@ -156,31 +171,27 @@ class TimestampValidator(DataValidator):
 
 
 class Imputer:
-    """
-    Handles missing value imputation for market data.
-
-    Provides multiple imputation strategies appropriate for
-    different types of market data columns.
-    """
+    """Fill missing values column by column with an `ImputationMethod`."""
 
     def __init__(self, method: ImputationMethod = ImputationMethod.FORWARD_FILL):
         self.method = method
 
     def impute(self, df: pd.DataFrame, columns: list[str] | None = None) -> pd.DataFrame:
         """
-        Impute missing values in specified columns.
+        Impute missing values in the given columns.
 
         Parameters
         ----------
         df : pd.DataFrame
             DataFrame with missing values.
         columns : list[str] | None
-            Columns to impute. Imputes all numeric if None.
+            Columns to impute; all numeric columns if None. Names not in
+            ``df`` are skipped.
 
         Returns
         -------
         pd.DataFrame
-            DataFrame with imputed values.
+            A copy of ``df`` with the columns imputed.
         """
         df = df.copy()
 
@@ -195,7 +206,7 @@ class Imputer:
         return df
 
     def _impute_column(self, series: pd.Series) -> pd.Series:
-        """Apply imputation to single column."""
+        """Impute one column; DROP leaves it unchanged."""
         if self.method == ImputationMethod.FORWARD_FILL:
             return series.ffill()
         elif self.method == ImputationMethod.BACKWARD_FILL:
@@ -208,11 +219,7 @@ class Imputer:
             return series.ffill()
 
     def impute_bid_ask(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        Specialized imputation for bid-ask data.
-
-        Uses midpoint-aware imputation that maintains bid < ask relationship.
-        """
+        """Forward-fill columns whose name contains ``bid`` or ``ask``, whatever the method."""
         df = df.copy()
 
         bid_cols = [c for c in df.columns if "bid" in c.lower()]
@@ -227,9 +234,10 @@ class Imputer:
 
 class Winsorizer:
     """
-    Handles outlier treatment via winsorization.
+    Clip columns to quantile bounds.
 
-    Clips extreme values to specified percentile bounds.
+    ``limits`` are the lower and upper tail fractions: (0.01, 0.01) clips each
+    column to its 1st and 99th percentiles.
     """
 
     def __init__(self, limits: tuple[float, float] = (0.01, 0.01)):
@@ -240,19 +248,20 @@ class Winsorizer:
         self, df: pd.DataFrame, columns: list[str] | None = None
     ) -> tuple[pd.DataFrame, int]:
         """
-        Winsorize specified columns.
+        Winsorize the given columns.
 
         Parameters
         ----------
         df : pd.DataFrame
             Input DataFrame.
         columns : list[str] | None
-            Columns to winsorize. All numeric if None.
+            Columns to winsorize; all numeric columns if None.
 
         Returns
         -------
         tuple[pd.DataFrame, int]
-            (Winsorized DataFrame, count of modified values)
+            A copy of ``df`` with the columns clipped, and the number of values
+            clipped.
         """
         df = df.copy()
         total_modified = 0
@@ -270,7 +279,7 @@ class Winsorizer:
         return df, total_modified
 
     def _winsorize_column(self, series: pd.Series) -> tuple[pd.Series, int]:
-        """Winsorize single column."""
+        """Clip one column to quantiles of its non-null values."""
         valid_mask = series.notna()
         if not valid_mask.any():
             return series, 0
@@ -289,20 +298,23 @@ class Winsorizer:
 
 class DataCleaner:
     """
-    Main data cleaning orchestrator.
+    Clean contract timeseries according to ``config.cleaning``.
 
-    Coordinates validation, imputation, and outlier treatment
-    for market data.
+    `clean_contract` drops rows with a null timestamp, imputes price columns
+    with the configured method, forward-fills bid and ask columns, winsorizes
+    return columns, clips prices to [min_price, max_price] and, if
+    ``drop_zero_volume_only`` is set, drops zero-volume rows. `validate` runs
+    the validators separately; cleaning does not call it.
     """
 
     def __init__(self, config: ELTRConfig | None = None):
         """
-        Initialize data cleaner.
+        Initialize the cleaner.
 
         Parameters
         ----------
         config : ELTRConfig | None
-            Platform configuration. Uses global if None.
+            Configuration; ``get_config()`` if None.
         """
         self.config = config or get_config()
         self.cleaning_config = self.config.cleaning
@@ -324,17 +336,17 @@ class DataCleaner:
         self, contract: ContractTimeseries
     ) -> tuple[ContractTimeseries, CleaningStats]:
         """
-        Clean single contract timeseries.
+        Clean one contract.
 
         Parameters
         ----------
         contract : ContractTimeseries
-            Contract to clean.
+            Contract to clean; its data are not modified.
 
         Returns
         -------
         tuple[ContractTimeseries, CleaningStats]
-            (Cleaned contract, cleaning statistics)
+            The cleaned contract and its cleaning statistics.
         """
         df = contract.data.copy()
         original_rows = len(df)
@@ -380,7 +392,10 @@ class DataCleaner:
         self, dataset: MarketDataset
     ) -> tuple[MarketDataset, dict[str, CleaningStats]]:
         """
-        Clean entire market dataset.
+        Clean every contract in a dataset.
+
+        Contracts left with fewer than ``cleaning.min_observations`` rows are
+        dropped and get no statistics entry.
 
         Parameters
         ----------
@@ -390,7 +405,7 @@ class DataCleaner:
         Returns
         -------
         tuple[MarketDataset, dict[str, CleaningStats]]
-            (Cleaned dataset, per-contract statistics)
+            The cleaned dataset and cleaning statistics keyed by contract ID.
         """
         logger.info(f"Cleaning {len(dataset)} contracts")
 
@@ -418,7 +433,7 @@ class DataCleaner:
 
     def validate(self, df: pd.DataFrame) -> ValidationResult:
         """
-        Run all validators on DataFrame.
+        Run every validator on ``df``.
 
         Parameters
         ----------
@@ -428,7 +443,7 @@ class DataCleaner:
         Returns
         -------
         ValidationResult
-            Combined validation result.
+            Valid only if every validator passes, with all their errors.
         """
         all_errors = []
 
@@ -440,7 +455,7 @@ class DataCleaner:
         return ValidationResult(len(all_errors) == 0, all_errors)
 
     def _remove_invalid_rows(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Remove rows with invalid data."""
+        """Drop rows whose timestamp is null."""
         if not isinstance(df.index, pd.DatetimeIndex):
             return df
 
@@ -450,7 +465,7 @@ class DataCleaner:
         return df
 
     def _impute_missing(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Impute missing values."""
+        """Impute price columns, then forward-fill bid and ask columns."""
         price_cols = [c for c in df.columns if "price" in c.lower()]
 
         df = self.imputer.impute(df, columns=price_cols)
@@ -459,7 +474,7 @@ class DataCleaner:
         return df
 
     def _winsorize_returns(self, df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-        """Winsorize extreme values in return-like columns."""
+        """Winsorize columns whose name contains ``return``."""
         return_cols = [c for c in df.columns if "return" in c.lower()]
 
         if not return_cols:
@@ -468,11 +483,7 @@ class DataCleaner:
         return self.winsorizer.winsorize(df, columns=return_cols)
 
     def _fix_invalid_prices(self, df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
-        """Fix prices outside valid range.
-
-        Note: This is a private method called from clean_contract which already
-        copies the DataFrame. No additional copy is needed here.
-        """
+        """Clip price columns to [min_price, max_price] in place and count the cells changed."""
         n_fixed = 0
 
         price_cols = [c for c in df.columns if "price" in c.lower()]
@@ -493,7 +504,7 @@ class DataCleaner:
         return df, n_fixed
 
     def _remove_sparse_rows(self, df: pd.DataFrame) -> pd.DataFrame:
-        """Remove rows with too much missing data."""
+        """Drop zero-volume rows if ``drop_zero_volume_only`` is set."""
         if self.cleaning_config.drop_zero_volume_only:
             if "volume" in df.columns:
                 df = df[df["volume"] > 0]
@@ -505,19 +516,19 @@ def clean_market_data(
     dataset: MarketDataset, config: ELTRConfig | None = None
 ) -> tuple[MarketDataset, dict[str, CleaningStats]]:
     """
-    Convenience function to clean market dataset.
+    Clean a dataset with a new `DataCleaner`.
 
     Parameters
     ----------
     dataset : MarketDataset
         Dataset to clean.
     config : ELTRConfig | None
-        Platform configuration.
+        Configuration; ``get_config()`` if None.
 
     Returns
     -------
     tuple[MarketDataset, dict[str, CleaningStats]]
-        (Cleaned dataset, cleaning statistics)
+        The cleaned dataset and cleaning statistics keyed by contract ID.
     """
     cleaner = DataCleaner(config)
     return cleaner.clean_dataset(dataset)

@@ -1,9 +1,11 @@
 """
-Regime shares under alternative classification thresholds (Section 3.6).
+State shares under alternative classification parameters (Section 3.6).
 
 Runs the pipeline's own loader, cleaner, features and classifier
-(compute_microstructure_regime), varying one threshold at a time, and
-bootstraps the default-specification shares by resampling contracts.
+(compute_microstructure_regime), varying one parameter at a time, and
+bootstraps the default-specification shares by resampling contracts with
+replacement. Shares are percentages of all observations pooled over
+contracts.
 
 Usage:
     python scripts/robustness_analysis.py
@@ -48,7 +50,7 @@ SEED = 42
 
 
 def state_counts() -> dict[str, pd.DataFrame]:
-    """Per-contract state counts (contracts x states) for each specification."""
+    """Return, for each specification, observation counts by contract (rows) and state."""
     config = load_config(ROOT / "config" / "default.yaml")
     dataset = KalshiDataLoader(config).load_all(min_observations=config.cleaning.min_observations)
     dataset, _ = DataCleaner(config).clean_dataset(dataset)

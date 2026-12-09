@@ -1,8 +1,5 @@
 """
-Unit tests for cleaning module.
-
-Run tests with: pytest tests/test_clean.py -v
-After installing package with: pip install -e .
+Unit tests for src.clean: validators, imputation, winsorization and DataCleaner.
 """
 
 import numpy as np
@@ -55,7 +52,7 @@ class TestImputer:
         assert result["price"].iloc[1] == 55.0
 
     def test_bid_ask_imputation(self):
-        """Test specialized bid-ask imputation."""
+        """Test that impute_bid_ask forward-fills missing bids and asks."""
         imputer = Imputer()
         df = pd.DataFrame(
             {
@@ -74,7 +71,7 @@ class TestWinsorizer:
     """Tests for Winsorizer class."""
 
     def test_winsorize_outliers(self):
-        """Test outlier winsorization."""
+        """Test that the two extreme returns are clipped toward the center."""
         winsorizer = Winsorizer(limits=(0.1, 0.1))
         df = pd.DataFrame(
             {
@@ -91,7 +88,7 @@ class TestWinsorizer:
     def test_winsorize_preserves_normal_values(self):
         """Test that most values are preserved and only tails are modified."""
         winsorizer = Winsorizer(limits=(0.01, 0.01))
-        np.random.seed(42)  # Deterministic for reproducibility
+        np.random.seed(42)
         df = pd.DataFrame(
             {
                 "returns": np.random.normal(0, 0.01, 100).tolist(),
@@ -100,14 +97,12 @@ class TestWinsorizer:
 
         result, n_modified = winsorizer.winsorize(df, columns=["returns"])
 
-        # With 1% limits on each tail, at most ~2 values should be modified
+        # 1% limits on 100 values clip about one value per tail.
         assert n_modified <= 4, f"Too many values modified: {n_modified}"
 
-        # Values not at the extremes should be unchanged
         original_sorted = df["returns"].sort_values()
         result_sorted = result["returns"].sort_values()
 
-        # Middle 96% of values should be identical (excluding ~2 on each end)
         middle_original = original_sorted.iloc[2:-2].values
         middle_result = result_sorted.iloc[2:-2].values
         np.testing.assert_array_almost_equal(middle_original, middle_result, decimal=10)
@@ -131,7 +126,7 @@ class TestPriceValidator:
         assert len(result.errors) == 0
 
     def test_invalid_prices(self):
-        """Test validation fails for invalid prices."""
+        """Test that one price below the range and one above it give two errors."""
         validator = PriceValidator(min_price=0, max_price=100)
         df = pd.DataFrame(
             {
@@ -212,7 +207,7 @@ class TestDataCleaner:
     """Tests for DataCleaner class."""
 
     def test_clean_contract(self):
-        """Test cleaning a single contract."""
+        """Test that clean_contract keeps the contract and records its original row count."""
         config = load_config()
         cleaner = DataCleaner(config)
 
@@ -239,9 +234,9 @@ class TestDataCleaner:
         assert stats.nulls_imputed >= 0
 
     def test_clean_removes_insufficient_obs(self):
-        """Test cleaning removes contracts with too few observations."""
+        """Test that clean_dataset drops contracts with fewer than min_observations rows."""
         config = load_config()
-        config.cleaning.min_observations = 100  # High threshold
+        config.cleaning.min_observations = 100
         cleaner = DataCleaner(config)
 
         df = pd.DataFrame(

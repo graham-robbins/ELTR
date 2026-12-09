@@ -1,3 +1,3 @@
 """
-Test suite for ELTR platform.
+Tests for the ELTR analysis code.
 """

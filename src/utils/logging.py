@@ -1,8 +1,5 @@
 """
-Logging configuration for ELTR platform.
-
-Provides consistent logging setup across all modules with
-file and console handlers.
+Logging setup: one ``eltr`` logger writing to stdout and to the configured log file.
 """
 
 from __future__ import annotations
@@ -16,17 +13,20 @@ from src.utils.config import ELTRConfig, get_config
 
 def setup_logging(config: ELTRConfig | None = None) -> logging.Logger:
     """
-    Configure logging for ELTR platform.
+    Configure the ``eltr`` logger from ``config.logging``.
+
+    Existing handlers on the logger are removed, so repeated calls do not
+    duplicate output. The log file's directory is created if needed.
 
     Parameters
     ----------
     config : ELTRConfig | None
-        Configuration object. Uses global config if None.
+        Configuration; ``get_config()`` if None.
 
     Returns
     -------
     logging.Logger
-        Configured root logger.
+        The ``eltr`` logger.
     """
     if config is None:
         config = get_config()
@@ -60,16 +60,16 @@ def setup_logging(config: ELTRConfig | None = None) -> logging.Logger:
 
 def get_logger(name: str) -> logging.Logger:
     """
-    Get a logger for a specific module.
+    Return the ``eltr.<name>`` child logger.
 
     Parameters
     ----------
     name : str
-        Module name for logger.
+        Logger name below ``eltr``, e.g. ``"ingest"``.
 
     Returns
     -------
     logging.Logger
-        Module-specific logger.
+        The child logger.
     """
     return logging.getLogger(f"eltr.{name}")

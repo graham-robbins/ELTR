@@ -1,8 +1,5 @@
 """
-Unit tests for feature engineering module.
-
-Run tests with: pytest tests/test_features.py -v
-After installing package with: pip install -e .
+Unit tests for src.features: the feature extractors and FeatureEngineer.
 """
 
 import numpy as np
@@ -26,7 +23,7 @@ from src.utils.types import ContractTimeseries, MarketDataset
 
 
 def create_sample_df(n_rows: int = 100) -> pd.DataFrame:
-    """Create sample DataFrame for testing."""
+    """n_rows one-minute bars of a seeded random walk with OHLC prices, volume and quotes."""
     np.random.seed(42)
     prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
     prices = np.clip(prices, 1, 99)
@@ -54,7 +51,7 @@ class TestReturnFeatures:
     """Tests for ReturnFeatures extractor."""
 
     def test_pct_return(self):
-        """Test percent return calculation."""
+        """Test that the midprice return is NaN in the first row and defined after it."""
         extractor = ReturnFeatures()
         df = create_sample_df(10)
 
@@ -65,7 +62,7 @@ class TestReturnFeatures:
         assert not result["pct_return"].iloc[1:].isna().all()
 
     def test_log_return(self):
-        """Test log return calculation."""
+        """Test that a log_return column is added."""
         extractor = ReturnFeatures()
         df = create_sample_df(10)
 
@@ -74,7 +71,7 @@ class TestReturnFeatures:
         assert "log_return" in result.columns
 
     def test_logit_return(self):
-        """Test logit return calculation."""
+        """Test that a logit_return column is added with non-missing values."""
         extractor = ReturnFeatures()
         df = create_sample_df(10)
 
@@ -84,7 +81,7 @@ class TestReturnFeatures:
         assert result["logit_return"].notna().sum() > 0
 
     def test_abs_return(self):
-        """Test absolute return calculation."""
+        """Test that abs_return is non-negative."""
         extractor = ReturnFeatures()
         df = create_sample_df(10)
 
@@ -99,7 +96,7 @@ class TestVolatilityFeatures:
     """Tests for VolatilityFeatures extractor."""
 
     def test_rolling_volatility(self):
-        """Test rolling volatility calculation."""
+        """Test that one volatility column is added per configured window."""
         extractor = VolatilityFeatures(
             windows={"short": 5, "long": 20},
             min_periods=3,
@@ -113,7 +110,7 @@ class TestVolatilityFeatures:
         assert "volatility_long" in result.columns
 
     def test_annualized_volatility(self):
-        """Test annualized volatility."""
+        """Test that an annualized volatility column is added per window."""
         extractor = VolatilityFeatures(
             windows={"short": 5},
             annualization_factor=252,
@@ -126,7 +123,7 @@ class TestVolatilityFeatures:
         assert "volatility_short_ann" in result.columns
 
     def test_parkinson_volatility(self):
-        """Test Parkinson volatility estimator."""
+        """Test that a parkinson_vol column is added from the high and low prices."""
         extractor = VolatilityFeatures()
         df = create_sample_df(30)
         df = ReturnFeatures().extract(df)
@@ -136,7 +133,7 @@ class TestVolatilityFeatures:
         assert "parkinson_vol" in result.columns
 
     def test_price_range(self):
-        """Test price range calculation."""
+        """Test that price_range is non-negative."""
         extractor = VolatilityFeatures()
         df = create_sample_df(20)
         df = ReturnFeatures().extract(df)
@@ -152,7 +149,7 @@ class TestLiquidityFeatures:
     """Tests for LiquidityFeatures extractor."""
 
     def test_volume_ma(self):
-        """Test volume moving average."""
+        """Test that a volume_ma column is added with non-missing values."""
         extractor = LiquidityFeatures(volume_ma_window=10)
         df = create_sample_df(20)
 
@@ -162,7 +159,7 @@ class TestLiquidityFeatures:
         assert result["volume_ma"].notna().sum() > 0
 
     def test_volume_zscore(self):
-        """Test volume z-score."""
+        """Test that a volume_zscore column is added."""
         extractor = LiquidityFeatures()
         df = create_sample_df(50)
 
@@ -171,7 +168,7 @@ class TestLiquidityFeatures:
         assert "volume_zscore" in result.columns
 
     def test_volume_surge(self):
-        """Test volume surge ratio."""
+        """Test that a volume_surge column is added."""
         extractor = LiquidityFeatures()
         df = create_sample_df(50)
 
@@ -180,7 +177,7 @@ class TestLiquidityFeatures:
         assert "volume_surge" in result.columns
 
     def test_avg_trade_size(self):
-        """Test average trade size."""
+        """Test that an avg_trade_size column is added."""
         extractor = LiquidityFeatures()
         df = create_sample_df(20)
 
@@ -193,7 +190,7 @@ class TestSpreadFeatures:
     """Tests for SpreadFeatures extractor."""
 
     def test_spread_calculation(self):
-        """Test spread calculation."""
+        """Test that the spread is non-negative."""
         extractor = SpreadFeatures()
         df = create_sample_df(20)
 
@@ -204,7 +201,7 @@ class TestSpreadFeatures:
         assert (valid_spread >= 0).all()
 
     def test_midpoint(self):
-        """Test midpoint calculation."""
+        """Test that a midpoint column is added."""
         extractor = SpreadFeatures()
         df = create_sample_df(20)
 
@@ -213,7 +210,7 @@ class TestSpreadFeatures:
         assert "midpoint" in result.columns
 
     def test_spread_pct(self):
-        """Test spread percentage."""
+        """Test that a spread_pct column is added."""
         extractor = SpreadFeatures()
         df = create_sample_df(20)
 
@@ -222,7 +219,7 @@ class TestSpreadFeatures:
         assert "spread_pct" in result.columns
 
     def test_spread_bps(self):
-        """Test spread in basis points."""
+        """Test that a spread_bps column is added when basis_points is set."""
         extractor = SpreadFeatures(basis_points=True)
         df = create_sample_df(20)
 
@@ -231,7 +228,7 @@ class TestSpreadFeatures:
         assert "spread_bps" in result.columns
 
     def test_effective_spread(self):
-        """Test effective spread calculation."""
+        """Test that an effective_spread column is added."""
         extractor = SpreadFeatures()
         df = create_sample_df(20)
 
@@ -244,7 +241,7 @@ class TestDepthFeatures:
     """Tests for DepthFeatures extractor."""
 
     def test_bid_range(self):
-        """Test bid range calculation."""
+        """Test that a bid_range column is added."""
         extractor = DepthFeatures()
         df = create_sample_df(20)
 
@@ -253,7 +250,7 @@ class TestDepthFeatures:
         assert "bid_range" in result.columns
 
     def test_ask_range(self):
-        """Test ask range calculation."""
+        """Test that an ask_range column is added."""
         extractor = DepthFeatures()
         df = create_sample_df(20)
 
@@ -262,7 +259,7 @@ class TestDepthFeatures:
         assert "ask_range" in result.columns
 
     def test_book_thinning(self):
-        """Test book thinning metric."""
+        """Test that a book_thinning column is added."""
         extractor = DepthFeatures()
         df = create_sample_df(20)
 
@@ -275,7 +272,7 @@ class TestRegimeFeatures:
     """Tests for RegimeFeatures extractor."""
 
     def test_hour_of_day(self):
-        """Test hour of day extraction."""
+        """Test that hour_of_day lies in [0, 23]."""
         extractor = RegimeFeatures()
         df = create_sample_df(20)
 
@@ -286,7 +283,7 @@ class TestRegimeFeatures:
         assert result["hour_of_day"].max() <= 23
 
     def test_day_of_week(self):
-        """Test day of week extraction."""
+        """Test that day_of_week lies in [0, 6]."""
         extractor = RegimeFeatures()
         df = create_sample_df(20)
 
@@ -297,7 +294,7 @@ class TestRegimeFeatures:
         assert result["day_of_week"].max() <= 6
 
     def test_is_market_hours(self):
-        """Test market hours flag."""
+        """Test that is_market_hours is a 0/1 flag."""
         extractor = RegimeFeatures()
         df = create_sample_df(20)
 
@@ -311,7 +308,7 @@ class TestLifecycleFeatures:
     """Tests for LifecycleFeatures extractor."""
 
     def test_lifecycle_features_basic(self):
-        """Test basic lifecycle feature extraction."""
+        """Test that the four lifecycle columns are added."""
         extractor = LifecycleFeatures()
         df = create_sample_df(20)
 
@@ -346,8 +343,7 @@ class TestLifecycleFeatures:
             assert phase in valid_phases
 
     def test_post_resolution_filtering_default(self):
-        """Test that post-resolution observations are filtered by default."""
-        # Create data that spans beyond settlement
+        """Test that rows after an explicit settlement_time are dropped by default."""
         np.random.seed(42)
         n_rows = 100
         prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
@@ -363,14 +359,12 @@ class TestLifecycleFeatures:
             index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"),
         )
 
-        # Set settlement to be at the midpoint
         settlement_time = df.index[50]
         extractor = LifecycleFeatures(settlement_time=settlement_time)
 
         result = extractor.extract(df)
 
-        # Should have filtered out observations after settlement
-        assert len(result) <= 51  # At most first 51 rows (0-50)
+        assert len(result) <= 51
         assert (result["tts_hours"] >= 0).all()
 
 
@@ -378,10 +372,9 @@ class TestMicrostructureRegimeFeatures:
     """Tests for MicrostructureRegimeFeatures extractor."""
 
     def test_microstructure_state_column(self):
-        """Test microstructure state column is created."""
+        """Test that state, state name and transition columns are added."""
         extractor = MicrostructureRegimeFeatures()
         df = create_sample_df(50)
-        # Add required columns
         df = ReturnFeatures().extract(df)
         df = SpreadFeatures().extract(df)
 
@@ -392,10 +385,9 @@ class TestMicrostructureRegimeFeatures:
         assert "regime_transition" in result.columns
 
     def test_frozen_state_zero_volume(self):
-        """Test that zero volume triggers FROZEN state."""
+        """Test that a zero-volume minute is Frozen (Eq. 8)."""
         extractor = MicrostructureRegimeFeatures()
 
-        # Create data with zero volume
         df = pd.DataFrame(
             {
                 "price_c": [50.0, 50.5, 51.0, 51.5, 52.0],
@@ -408,17 +400,15 @@ class TestMicrostructureRegimeFeatures:
 
         result = extractor.extract(df)
 
-        # Row with zero volume should be FROZEN
         assert result.iloc[1]["microstructure_state"] == MicrostructureState.FROZEN.value
 
     def test_frozen_state_low_volume(self):
-        """Test that low volume relative to moving average triggers FROZEN state."""
+        """Test that volume below theta_F times its rolling mean is Frozen (Eq. 8)."""
         extractor = MicrostructureRegimeFeatures(
             frozen_volume_threshold=0.1,
             rolling_window=5,
         )
 
-        # Create data where last row has very low volume
         df = pd.DataFrame(
             {
                 "price_c": [50.0] * 10,
@@ -431,16 +421,14 @@ class TestMicrostructureRegimeFeatures:
 
         result = extractor.extract(df)
 
-        # Last row should be FROZEN due to low volume
         assert result.iloc[-1]["microstructure_state"] == MicrostructureState.FROZEN.value
 
     def test_thin_state(self):
-        """Test that wide spread triggers THIN state."""
+        """Test that a relative spread above theta_T is Thin (Eq. 9)."""
         extractor = MicrostructureRegimeFeatures(
             thin_spread_threshold=0.10,
         )
 
-        # Create data with wide spread
         df = pd.DataFrame(
             {
                 "price_c": [50.0] * 10,
@@ -453,11 +441,10 @@ class TestMicrostructureRegimeFeatures:
 
         result = extractor.extract(df)
 
-        # Rows with wide spread should be THIN
         assert result.iloc[5]["microstructure_state"] == MicrostructureState.THIN.value
 
     def test_state_names_mapping(self):
-        """Test that state names are correctly mapped."""
+        """Test that every state name is one of the six states or unknown."""
         extractor = MicrostructureRegimeFeatures()
         df = create_sample_df(50)
         df = ReturnFeatures().extract(df)
@@ -480,10 +467,10 @@ class TestMicrostructureRegimeFeatures:
 
 
 class TestFeatureEngineer:
-    """Tests for main FeatureEngineer class."""
+    """Tests for FeatureEngineer."""
 
     def test_engineer_contract(self):
-        """Test feature engineering for single contract."""
+        """Test that engineer_features keeps every row and adds return, volatility and spread."""
         config = load_config()
         engineer = FeatureEngineer(config)
 
@@ -502,7 +489,7 @@ class TestFeatureEngineer:
         assert "spread" in result.data.columns
 
     def test_engineer_dataset(self):
-        """Test feature engineering for dataset."""
+        """Test that engineer_dataset adds returns to every contract."""
         config = load_config()
         engineer = FeatureEngineer(config)
 
@@ -523,7 +510,7 @@ class TestFeatureEngineer:
             assert "pct_return" in contract.data.columns
 
     def test_get_feature_names(self):
-        """Test getting list of feature names."""
+        """Test that get_feature_names returns a non-empty list including pct_return."""
         config = load_config()
         engineer = FeatureEngineer(config)
 

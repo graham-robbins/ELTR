@@ -1,15 +1,4 @@
-"""
-Visualization module for ELTR platform.
-
-Provides plotting capabilities for prediction market analysis.
-
-Research plot types include:
-- Spread Tightening Curves
-- Liquidity Trajectories
-- Volatility Burst Maps
-- Regime Occupancy Diagrams
-- Category Fingerprints
-"""
+"""Diagnostic figures written by the pipeline; see src.plots.plotting."""
 
 from src.plots.plotting import (
     BasePlotter,

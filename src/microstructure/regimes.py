@@ -14,9 +14,9 @@ Definitions:
             Sharp price movement with elevated volume; information shock.
         RESOLUTION_DRIFT: ℓ_t > 0.90 AND s̃_t <= max(q_0.05(s̃), 0.05)
                           AND v_t <= q_0.25(v) AND σ̂_t <= q_0.25(σ̂) (Eq. 13)
+            Late-stage quiet trading as uncertainty collapses near resolution.
             Quantiles are taken per contract over minutes with v_t > 0, the
             only minutes that can reach this state.
-            Late-stage quiet trading as uncertainty collapses near resolution.
         ACTIVE_INFORMATION: z^v_t > θ_A, θ_A = 1.5 (Eq. 11)
             Elevated trading activity consistent with information arrival.
         THIN: s̃_t > θ_T, θ_T = 0.15 (Eq. 9)
@@ -40,12 +40,10 @@ import pandas as pd
 
 class MicrostructureState(Enum):
     """
-    Microstructure regime state classification (Section 3.2).
+    Microstructure states of Section 3.2.
 
-    States are assigned with the following priority (Section 3.3, Eq. 14):
-    FROZEN > VOLATILITY_BURST > RESOLUTION_DRIFT > ACTIVE_INFORMATION > THIN > BASELINE
-
-    See module docstring for threshold definitions and equation references.
+    The rules and their priority ordering are given in the module docstring.
+    UNKNOWN is never assigned by compute_microstructure_regime.
     """
 
     FROZEN = auto()
@@ -71,51 +69,55 @@ def compute_microstructure_regime(
     rolling_window: int = 20,
 ) -> pd.DataFrame:
     """
-    Classify microstructure state for each observation (Section 3.2).
-
-    Definition:
-        Rule-based classification using RAW (non-normalized) values.
-        Priority ordering per Section 3.3, Eq. 14:
-            FROZEN > VOLATILITY_BURST > RESOLUTION_DRIFT > ACTIVE_INFORMATION > THIN > BASELINE
-
-        FROZEN is evaluated last but has highest priority (overwrites all).
-        See module docstring for threshold definitions and equation references.
+    Classify each observation of one contract into a microstructure state.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with volume, spread, and volatility features.
-    frozen_volume_threshold : float
-        Volume threshold for FROZEN state (default 0.1).
-    thin_spread_threshold : float
-        Spread percentage threshold for THIN state (default 0.15).
-    active_volume_zscore : float
-        Volume z-score threshold for ACTIVE_INFORMATION (default 1.5).
-    burst_volatility_k : float
-        Volatility multiplier for VOLATILITY_BURST (default 2.5).
-    burst_volume_multiplier : float
-        Volume multiplier for VOLATILITY_BURST (default 1.5).
-    resolution_lifecycle_threshold : float
-        Lifecycle ratio threshold for RESOLUTION_DRIFT (default 0.90).
-    resolution_spread_threshold : float
-        Spread threshold for RESOLUTION_DRIFT (default 0.05).
-    resolution_volume_quantile : float
-        Volume quantile for RESOLUTION_DRIFT (default 0.25).
-    resolution_volatility_quantile : float
-        Volatility quantile for RESOLUTION_DRIFT (default 0.25).
-    rolling_window : int
-        Rolling window for baseline computation (default 20).
+        One contract's one-minute observations with columns pct_return
+        (r_t), volume (v_t), spread_pct (s̃_t) and lifecycle_ratio (ℓ_t).
+        A condition whose input column is missing is not applied.
+    frozen_volume_threshold : float, default 0.1
+        θ_F in Eq. 8.
+    thin_spread_threshold : float, default 0.15
+        θ_T in Eq. 9, a relative spread.
+    active_volume_zscore : float, default 1.5
+        θ_A in Eq. 11.
+    burst_volatility_k : float, default 2.5
+        κ in Eq. 12.
+    burst_volume_multiplier : float, default 1.5
+        λ in Eq. 12.
+    resolution_lifecycle_threshold : float, default 0.90
+        ℓ* in Eq. 13.
+    resolution_spread_threshold : float, default 0.05
+        Quantile level for s̃* in Eq. 13. s̃* is the larger of this quantile
+        of s̃_t and a fixed floor of 0.05.
+    resolution_volume_quantile : float, default 0.25
+        Quantile level for v* in Eq. 13.
+    resolution_volatility_quantile : float, default 0.25
+        Quantile level for σ* in Eq. 13.
+    rolling_window : int, default 20
+        W in Eq. 5, also used for the volume standard deviation in Eq. 6.
 
     Returns
     -------
     pd.DataFrame
-        DataFrame with microstructure_state, microstructure_state_name,
-        regime_transition and rolling_volatility (σ̂_t) columns.
+        Copy of `df` with columns microstructure_state (a MicrostructureState
+        value), microstructure_state_name, regime_transition (1 where the
+        state differs from the previous row, including the first row) and,
+        when pct_return is present, rolling_volatility (σ̂_t).
+
+    Notes
+    -----
+    The rules use raw, unnormalized values. Each rule overwrites only states
+    it outranks, and Frozen is written last, so the result follows the
+    priority ordering of Eq. 14. Rolling windows are trailing and include
+    the current minute; σ̂_t is NaN until the window holds 3 returns, while
+    v̄_t uses whatever rows are available.
     """
     df = df.copy()
     states = pd.Series(MicrostructureState.BASELINE.value, index=df.index)
 
-    # Compute raw rolling metrics
     raw_rolling_volatility = None
     raw_rolling_volume = None
 
@@ -128,7 +130,7 @@ def compute_microstructure_regime(
     if "volume" in df.columns:
         raw_rolling_volume = df["volume"].rolling(window=rolling_window, min_periods=1).mean()
 
-    # Volatility burst detection (Section 3.2, Eq. 12)
+    # Volatility Burst (Eq. 12)
     if raw_rolling_volatility is not None and "pct_return" in df.columns:
         abs_return = df["pct_return"].abs()
         volatility_condition = abs_return > (burst_volatility_k * raw_rolling_volatility)
@@ -141,7 +143,7 @@ def compute_microstructure_regime(
 
         states[burst_mask] = MicrostructureState.VOLATILITY_BURST.value
 
-    # Active information arrival (Section 3.2, Eq. 11)
+    # Active Information (Eq. 11)
     if raw_rolling_volume is not None and "volume" in df.columns:
         vol_std = df["volume"].rolling(window=rolling_window, min_periods=1).std()
         vol_zscore = np.where(
@@ -153,8 +155,8 @@ def compute_microstructure_regime(
         active_info_mask = active_volume_mask & (states == MicrostructureState.BASELINE.value)
         states[active_info_mask] = MicrostructureState.ACTIVE_INFORMATION.value
 
-    # Resolution drift (Section 3.2, Eq. 13). Zero-volume minutes are FROZEN,
-    # so the quantiles are taken over the minutes with positive volume.
+    # Resolution Drift (Eq. 13). Zero-volume minutes are Frozen, so the
+    # quantiles are taken over the minutes with positive volume.
     if "lifecycle_ratio" in df.columns:
         traded = df["volume"] > 0 if "volume" in df.columns else pd.Series(True, index=df.index)
         resolution_mask = df["lifecycle_ratio"] > resolution_lifecycle_threshold
@@ -171,17 +173,17 @@ def compute_microstructure_regime(
             vol_threshold = raw_rolling_volatility[traded].quantile(resolution_volatility_quantile)
             resolution_mask &= raw_rolling_volatility <= vol_threshold
 
-        # Priority: only assign if not already VOLATILITY_BURST (Section 3.3)
+        # Volatility Burst outranks Resolution Drift (Eq. 14).
         resolution_mask &= states != MicrostructureState.VOLATILITY_BURST.value
         states[resolution_mask] = MicrostructureState.RESOLUTION_DRIFT.value
 
-    # Thin market (Section 3.2, Eq. 9)
+    # Thin (Eq. 9)
     if "spread_pct" in df.columns:
         thin_mask = df["spread_pct"] > thin_spread_threshold
         thin_mask = thin_mask & (states == MicrostructureState.BASELINE.value)
         states[thin_mask] = MicrostructureState.THIN.value
 
-    # Frozen market: v_t = 0 OR v_t < θ_F * v̄_t (Eq. 8)
+    # Frozen (Eq. 8) is written last because it outranks every other state.
     if raw_rolling_volume is not None:
         frozen_mask = (df["volume"] == 0) | (
             df["volume"] < raw_rolling_volume * frozen_volume_threshold

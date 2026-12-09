@@ -1,12 +1,20 @@
 """
-Figures for prediction market microstructure analysis.
+Diagnostic figures written by the pipeline to output/figures/.
 
-Research plot types include:
-- Spread Tightening Curves (normalized time vs normalized spread)
-- Liquidity Trajectories (lifecycle ratio vs normalized volume/depth)
-- Volatility Burst Maps (heatmaps by lifecycle bin)
-- Regime Occupancy Diagrams (bar charts of regime proportions)
-- Category Fingerprints (radar charts comparing categories)
+PlotManager.generate_dataset_report writes:
+
+- category_volume_comparison, stacked_volume: volume by category.
+- liquidity_heatmap: hourly volume per contract.
+- spread_tightening_curve: min-max scaled spread against lifecycle position.
+- liquidity_trajectory: z-scored volume and depth resilience against
+  lifecycle position.
+- volatility_burst_map: burst intensity and frequency by category and
+  lifecycle bin.
+- regime_occupancy, regime_transitions: state shares by category and the
+  state transition matrix.
+- category_fingerprints: radar chart of category medians of five metrics.
+
+The paper's figures are built separately by scripts/make_paper_exhibits.py.
 """
 
 from __future__ import annotations
@@ -36,7 +44,14 @@ logger = get_logger("plots")
 
 
 class BasePlotter(ABC):
-    """Abstract base class for plotters."""
+    """
+    Base class for plotters: applies the configured style and saves figures.
+
+    Parameters
+    ----------
+    config : ELTRConfig, optional
+        Pipeline configuration; defaults to get_config().
+    """
 
     def __init__(self, config: ELTRConfig | None = None):
         self.config = config or get_config()
@@ -44,7 +59,7 @@ class BasePlotter(ABC):
         self._setup_style()
 
     def _setup_style(self) -> None:
-        """Configure matplotlib style."""
+        """Set the global matplotlib style, DPI and font sizes."""
         try:
             plt.style.use(self.plot_config.style)
         except OSError:
@@ -58,11 +73,29 @@ class BasePlotter(ABC):
 
     @abstractmethod
     def plot(self, *args, **kwargs) -> plt.Figure:
-        """Generate plot."""
+        """Return the plotter's main figure."""
         pass
 
     def save(self, fig: plt.Figure, filename: str, path: Path | None = None) -> Path:
-        """Save figure to file."""
+        """
+        Write a figure to disk and close it.
+
+        Parameters
+        ----------
+        fig : plt.Figure
+            Figure to write.
+        filename : str
+            File name without extension; the extension is
+            ``config.plots.save_format``.
+        path : Path, optional
+            Output directory, created if missing; defaults to
+            ``config.output.figures_path``.
+
+        Returns
+        -------
+        Path
+            Path of the written file.
+        """
         if path is None:
             path = self.config.output.figures_path
 
@@ -83,12 +116,7 @@ class BasePlotter(ABC):
 
 
 class HeatmapPlotter(BasePlotter):
-    """
-    Generates heatmap visualizations.
-
-    Creates liquidity heatmaps, correlation matrices,
-    and category comparison charts.
-    """
+    """Plot heatmaps of a matrix and of per-contract liquidity over time."""
 
     def plot(
         self,
@@ -99,25 +127,24 @@ class HeatmapPlotter(BasePlotter):
         fmt: str = ".2f",
     ) -> plt.Figure:
         """
-        Generate heatmap.
+        Plot a matrix as a heatmap with the colormap centered at zero.
 
         Parameters
         ----------
         data : pd.DataFrame
-            Data matrix to visualize.
-        title : str
-            Plot title.
-        cmap : str | None
-            Colormap name.
-        annot : bool
-            Show annotations.
-        fmt : str
-            Annotation format.
+            Matrix to plot.
+        title : str, default "Heatmap"
+            Figure title.
+        cmap : str, optional
+            Colormap name; defaults to ``config.plots.colormap``.
+        annot : bool, default True
+            Write each cell's value in the cell.
+        fmt : str, default ".2f"
+            Format of the cell values.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         fig, ax = plt.subplots(figsize=self.plot_config.figsize.heatmap)
 
@@ -147,21 +174,24 @@ class HeatmapPlotter(BasePlotter):
         resample_freq: str = "h",
     ) -> plt.Figure:
         """
-        Generate liquidity heatmap across contracts.
+        Plot a metric summed per contract and calendar period.
+
+        Rows are contracts, labeled by the first 20 characters of the
+        contract ID; columns are the 48 earliest periods that fall within
+        any contract's span.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        metric : str
-            Metric for heatmap values.
-        resample_freq : str
-            Resampling frequency.
+            Contracts to plot; those without ``metric`` are skipped.
+        metric : str, default "volume"
+            Column to sum.
+        resample_freq : str, default "h"
+            Pandas offset alias for the period length.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         data_dict = {}
         for contract in dataset:
@@ -175,18 +205,13 @@ class HeatmapPlotter(BasePlotter):
             return fig
 
         df = pd.DataFrame(data_dict).T
-        df = df.iloc[:, :48]  # Limit columns for readability
+        df = df.iloc[:, :48]
 
         return self.plot(df, title=f"Liquidity Heatmap ({metric})", annot=False)
 
 
 class CategoryPlotter(BasePlotter):
-    """
-    Generates category-level visualizations.
-
-    Creates comparison charts and stacked plots
-    across market categories.
-    """
+    """Plot a metric aggregated by market category."""
 
     def plot(
         self,
@@ -195,21 +220,20 @@ class CategoryPlotter(BasePlotter):
         plot_type: str = "bar",
     ) -> plt.Figure:
         """
-        Generate category comparison plot.
+        Plot a metric summed over each category's observations.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        metric : str
-            Metric to compare.
-        plot_type : str
-            Type of plot (bar, stacked, line).
+            Contracts to plot.
+        metric : str, default "volume"
+            Column to sum.
+        plot_type : {"bar", "pie"}, default "bar"
+            Chart type. Any other value leaves the axes empty.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         category_data = self._aggregate_by_category(dataset, metric)
 
@@ -248,21 +272,20 @@ class CategoryPlotter(BasePlotter):
         resample_freq: str = "D",
     ) -> plt.Figure:
         """
-        Generate stacked area chart by category.
+        Plot a metric summed by category and calendar period, stacked.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        metric : str
-            Metric to stack.
-        resample_freq : str
-            Resampling frequency.
+            Contracts to plot; those without ``metric`` are skipped.
+        metric : str, default "volume"
+            Column to sum.
+        resample_freq : str, default "D"
+            Pandas offset alias for the period length.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         category_series = {}
 
@@ -302,7 +325,7 @@ class CategoryPlotter(BasePlotter):
         return fig
 
     def _aggregate_by_category(self, dataset: MarketDataset, metric: str) -> dict[str, float]:
-        """Aggregate metric by category."""
+        """Sum a metric over every observation of each category's contracts."""
         result = {}
         for category in dataset.categories:
             cat_data = dataset.filter_by_category(category)
@@ -315,12 +338,7 @@ class CategoryPlotter(BasePlotter):
 
 
 class SpreadTighteningPlotter(BasePlotter):
-    """
-    Plots spread tightening curves on normalized time axis.
-
-    Visualizes how bid-ask spreads evolve across the contract
-    lifecycle with cross-contract comparison capability.
-    """
+    """Plot the bid-ask spread against lifecycle position."""
 
     def plot(
         self,
@@ -330,23 +348,27 @@ class SpreadTighteningPlotter(BasePlotter):
         by_category: bool = True,
     ) -> plt.Figure:
         """
-        Generate spread tightening curve.
+        Plot the cross-contract median of min-max scaled spread by lifecycle bin.
+
+        Each contract's median spread per bin is scaled to [0, 1] within the
+        contract; contracts with five or fewer populated bins are skipped.
+        The band is the cross-contract interquartile range and the dashed
+        line marks ℓ = 0.9.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        n_bins : int
-            Number of lifecycle bins.
-        show_individual : bool
-            Show individual contract curves.
-        by_category : bool
-            Separate curves by category.
+            Contracts to plot.
+        n_bins : int, default 50
+            Number of equal-width lifecycle bins.
+        show_individual : bool, default False
+            Also draw each contract's curve.
+        by_category : bool, default True
+            Draw one curve per category instead of one pooled curve.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         fig, ax = plt.subplots(figsize=self.plot_config.figsize.single)
 
@@ -417,12 +439,7 @@ class SpreadTighteningPlotter(BasePlotter):
 
 
 class LiquidityTrajectoryPlotter(BasePlotter):
-    """
-    Plots liquidity trajectories across contract lifecycle.
-
-    Visualizes volume and depth dynamics on normalized axes
-    for cross-contract comparison.
-    """
+    """Plot volume and depth resilience against lifecycle position."""
 
     def plot(
         self,
@@ -432,23 +449,29 @@ class LiquidityTrajectoryPlotter(BasePlotter):
         by_category: bool = True,
     ) -> plt.Figure:
         """
-        Generate liquidity trajectory plot.
+        Plot cross-contract medians of a liquidity metric and depth resilience.
+
+        Top panel: each contract's median ``metric`` per lifecycle bin,
+        z-scored within the contract, with the cross-contract median and
+        interquartile range. Bottom panel: the cross-contract median of the
+        per-bin median ``depth_resilience``, unscaled. Contracts without
+        ``metric`` are skipped in both panels, and contracts with five or
+        fewer populated bins are skipped in each panel.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        metric : str
-            Liquidity metric (volume, volume_zscore, depth_resilience).
-        n_bins : int
-            Number of lifecycle bins.
-        by_category : bool
-            Separate curves by category.
+            Contracts to plot.
+        metric : str, default "volume"
+            Column for the top panel.
+        n_bins : int, default 50
+            Number of equal-width lifecycle bins.
+        by_category : bool, default True
+            Draw one curve per category instead of one pooled curve.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         fig, axes = plt.subplots(2, 1, figsize=self.plot_config.figsize.quad, sharex=True)
 
@@ -534,13 +557,11 @@ class LiquidityTrajectoryPlotter(BasePlotter):
 
 class VolatilityBurstPlotter(BasePlotter):
     """
-    Creates dual volatility burst heatmaps by lifecycle bin.
+    Plot the intensity and frequency of volatility bursts by lifecycle bin.
 
-    Produces two separate heatmaps:
-    - Mean Burst Intensity: Average volatility magnitude during burst events
-    - Burst Frequency: Count/proportion of burst events per bin
-
-    This separation prevents confounding intensity with frequency.
+    A burst here is an observation whose volatility exceeds its contract's
+    mean by more than two standard deviations. This is a diagnostic and is
+    not the Volatility Burst state of Section 3.2.
     """
 
     def plot(
@@ -550,23 +571,23 @@ class VolatilityBurstPlotter(BasePlotter):
         volatility_metric: str = "volatility_short",
     ) -> plt.Figure:
         """
-        Generate dual volatility burst heatmaps.
+        Plot burst intensity and burst frequency as category-by-bin heatmaps.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        n_bins : int
-            Number of lifecycle bins.
-        volatility_metric : str
-            Volatility column to use.
+            Contracts to plot.
+        n_bins : int, default 20
+            Number of equal-width lifecycle bins.
+        volatility_metric : str, default "volatility_short"
+            Volatility column.
 
         Returns
         -------
         plt.Figure
-            Generated figure with two heatmaps:
-            - Top: Mean burst intensity (average volatility during bursts)
-            - Bottom: Burst frequency (proportion of observations that are bursts)
+            Top: mean volatility over burst observations. Bottom: share of
+            observations that are bursts. Contracts whose volatility is
+            constant contribute to neither panel.
         """
         categories = dataset.categories
         n_categories = len(categories)
@@ -576,7 +597,6 @@ class VolatilityBurstPlotter(BasePlotter):
             ax.text(0.5, 0.5, "No data available", ha="center", va="center")
             return fig
 
-        # Track burst intensity sum and count separately
         burst_intensity_sum = np.zeros((n_categories, n_bins))
         burst_counts = np.zeros((n_categories, n_bins))
         total_obs_counts = np.zeros((n_categories, n_bins))
@@ -609,7 +629,6 @@ class VolatilityBurstPlotter(BasePlotter):
                         if len(bin_data) > 0:
                             total_obs_counts[cat_idx, bin_idx] += len(bin_data)
 
-                            # Only sum volatility from burst observations
                             burst_data = bin_data[bin_data["is_burst"]]
                             if len(burst_data) > 0:
                                 burst_intensity_sum[cat_idx, bin_idx] += burst_data[
@@ -618,14 +637,11 @@ class VolatilityBurstPlotter(BasePlotter):
                                 burst_counts[cat_idx, bin_idx] += len(burst_data)
 
         with np.errstate(all="ignore"):
-            # Mean burst intensity = sum of burst volatilities / number of bursts
             mean_burst_intensity = np.where(
                 burst_counts > 0,
                 burst_intensity_sum / burst_counts,
                 0.0,
             )
-
-            # Burst frequency = proportion of observations that are bursts
             burst_frequency = np.where(
                 total_obs_counts > 0,
                 burst_counts / total_obs_counts,
@@ -634,7 +650,6 @@ class VolatilityBurstPlotter(BasePlotter):
 
         fig, axes = plt.subplots(2, 1, figsize=self.plot_config.figsize.quad)
 
-        # Top: Mean Burst Intensity
         im1 = axes[0].imshow(
             mean_burst_intensity,
             aspect="auto",
@@ -647,7 +662,6 @@ class VolatilityBurstPlotter(BasePlotter):
         axes[0].set_title("Mean Burst Intensity (Avg Volatility During Bursts)")
         plt.colorbar(im1, ax=axes[0], label="Mean Intensity")
 
-        # Bottom: Burst Frequency
         im2 = axes[1].imshow(
             burst_frequency,
             aspect="auto",
@@ -667,12 +681,7 @@ class VolatilityBurstPlotter(BasePlotter):
 
 
 class RegimeOccupancyPlotter(BasePlotter):
-    """
-    Plots regime occupancy diagrams.
-
-    Visualizes the proportion of time spent in each
-    microstructure regime by category.
-    """
+    """Plot microstructure state shares and the state transition matrix."""
 
     REGIME_COLORS = {
         "FROZEN": "#9e9e9e",
@@ -691,21 +700,21 @@ class RegimeOccupancyPlotter(BasePlotter):
         stacked: bool = True,
     ) -> plt.Figure:
         """
-        Generate regime occupancy diagram.
+        Plot the percentage of observations in each state.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        by_category : bool
-            Separate by category.
-        stacked : bool
-            Use stacked bar chart.
+            Contracts to plot; those without ``microstructure_state`` are
+            skipped.
+        by_category : bool, default True
+            Draw one bar per category instead of one pooled bar.
+        stacked : bool, default True
+            Stack the states in one bar; otherwise draw them side by side.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         if by_category:
             categories = dataset.categories
@@ -793,17 +802,17 @@ class RegimeOccupancyPlotter(BasePlotter):
         dataset: MarketDataset,
     ) -> plt.Figure:
         """
-        Plot regime transition matrix.
+        Plot the row-normalized transition matrix, pooled over contracts.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
+            Contracts to plot; those without ``microstructure_state`` are
+            skipped.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         all_regimes = set()
         transition_counts = {}
@@ -868,12 +877,7 @@ class RegimeOccupancyPlotter(BasePlotter):
 
 
 class CategoryFingerprintPlotter(BasePlotter):
-    """
-    Creates category fingerprint radar charts.
-
-    Compares categories across multiple normalized
-    microstructure metrics.
-    """
+    """Plot a radar chart comparing categories on several metrics."""
 
     DEFAULT_METRICS = [
         "spread",
@@ -889,19 +893,23 @@ class CategoryFingerprintPlotter(BasePlotter):
         metrics: list[str] | None = None,
     ) -> plt.Figure:
         """
-        Generate category fingerprint radar chart.
+        Plot each category's median of per-contract medians, one axis per metric.
+
+        Each metric is min-max scaled across categories. A metric that none
+        of a category's contracts has is scored 0 for that category before
+        scaling.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        metrics : list[str] | None
-            Metrics to include in fingerprint.
+            Contracts to plot.
+        metrics : list of str, optional
+            Columns to compare; defaults to DEFAULT_METRICS. Fewer than
+            three gives a placeholder figure.
 
         Returns
         -------
         plt.Figure
-            Generated figure.
         """
         if metrics is None:
             metrics = self.DEFAULT_METRICS
@@ -976,29 +984,15 @@ class CategoryFingerprintPlotter(BasePlotter):
 
 class PlotManager:
     """
-    Main plotting orchestrator.
+    Hold one instance of each plotter and write the diagnostic figure set.
 
-    Coordinates all plotting operations and provides
-    unified interface for visualization generation.
-
-    Includes new research plotters:
-    - spread_tightening: Lifecycle-normalized spread curves
-    - liquidity_trajectory: Volume/depth over lifecycle
-    - volatility_burst: Heatmaps of volatility by lifecycle
-    - regime_occupancy: Regime proportions by category
-    - fingerprint: Radar charts comparing categories
-    - event_trajectory: Event-aligned signature plots
+    Parameters
+    ----------
+    config : ELTRConfig, optional
+        Pipeline configuration; defaults to get_config().
     """
 
     def __init__(self, config: ELTRConfig | None = None):
-        """
-        Initialize plot manager.
-
-        Parameters
-        ----------
-        config : ELTRConfig | None
-            Platform configuration.
-        """
         self.config = config or get_config()
 
         self.heatmap = HeatmapPlotter(config)
@@ -1015,19 +1009,19 @@ class PlotManager:
         output_dir: Path | None = None,
     ) -> list[Path]:
         """
-        Generate all plots for entire dataset.
+        Write the nine diagnostic figures listed in the module docstring.
 
         Parameters
         ----------
         dataset : MarketDataset
-            Dataset to visualize.
-        output_dir : Path | None
-            Output directory.
+            Contracts to plot.
+        output_dir : Path, optional
+            Output directory; defaults to ``config.output.figures_path``.
 
         Returns
         -------
-        list[Path]
-            Paths to saved figures.
+        list of Path
+            Paths of the written figures.
         """
         if output_dir is None:
             output_dir = self.config.output.figures_path
@@ -1037,7 +1031,6 @@ class PlotManager:
 
         logger.info(f"Generating dataset plots for {len(dataset)} contracts")
 
-        # Original plots
         fig = self.category.plot(dataset, metric="volume", plot_type="bar")
         path = self.category.save(fig, "category_volume_comparison", output_dir)
         saved.append(path)
@@ -1050,8 +1043,7 @@ class PlotManager:
         path = self.heatmap.save(fig, "liquidity_heatmap", output_dir)
         saved.append(path)
 
-        # New research plots
-        logger.info("Generating research plots...")
+        logger.info("Generating lifecycle and regime plots...")
 
         fig = self.spread_tightening.plot(dataset, n_bins=50, by_category=True)
         path = self.spread_tightening.save(fig, "spread_tightening_curve", output_dir)
@@ -1087,21 +1079,21 @@ def generate_all_plots(
     output_dir: Path | None = None,
 ) -> list[Path]:
     """
-    Convenience function to generate all visualizations.
+    Write the diagnostic figure set; see PlotManager.generate_dataset_report.
 
     Parameters
     ----------
     dataset : MarketDataset
-        Dataset to visualize.
-    config : ELTRConfig | None
-        Platform configuration.
-    output_dir : Path | None
-        Output directory.
+        Contracts to plot.
+    config : ELTRConfig, optional
+        Pipeline configuration; defaults to get_config().
+    output_dir : Path, optional
+        Output directory; defaults to ``config.output.figures_path``.
 
     Returns
     -------
-    list[Path]
-        Paths to saved figures.
+    list of Path
+        Paths of the written figures.
     """
     manager = PlotManager(config)
     return manager.generate_dataset_report(dataset, output_dir)

@@ -1,8 +1,5 @@
 """
-Utility modules for ELTR platform.
-
-Provides configuration, types, logging, normalization,
-time binning, and export infrastructure.
+Configuration, shared types, logging, normalization, time binning and table export.
 """
 
 from src.utils.config import (
@@ -45,12 +42,10 @@ from src.utils.types import (
 )
 
 __all__ = [
-    # Config
     "ELTRConfig",
     "load_config",
     "get_config",
     "set_config",
-    # Types
     "ContractID",
     "Category",
     "Price",
@@ -65,14 +60,11 @@ __all__ = [
     "ContractTimeseries",
     "MarketDataset",
     "AnalyticsResult",
-    # Logging
     "setup_logging",
     "get_logger",
-    # Normalization
     "normalize_series",
     "normalize_dataframe",
     "normalize_cross_contract",
-    # Time binning
     "compute_lifecycle_features",
     "make_lifecycle_bins",
     "make_tts_bins",
@@ -80,6 +72,5 @@ __all__ = [
     "make_time_bins",
     "aggregate_by_bins",
     "compute_binned_trajectory",
-    # Export
     "MetricsExporter",
 ]

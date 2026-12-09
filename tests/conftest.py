@@ -1,8 +1,5 @@
 """
-Pytest configuration and shared fixtures for ELTR test suite.
-
-This file is automatically loaded by pytest and provides shared fixtures
-that can be used across all test modules.
+Shared pytest fixtures.
 """
 
 import numpy as np
@@ -15,13 +12,13 @@ from src.utils.types import ContractTimeseries, MarketDataset
 
 @pytest.fixture
 def config() -> ELTRConfig:
-    """Load default configuration for tests."""
+    """Configuration loaded from config/default.yaml."""
     return load_config()
 
 
 @pytest.fixture
 def sample_df() -> pd.DataFrame:
-    """Create a sample DataFrame for testing."""
+    """100 one-minute bars of a seeded random walk with OHLC prices, volume and quotes."""
     np.random.seed(42)
     n_rows = 100
     prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
@@ -48,7 +45,7 @@ def sample_df() -> pd.DataFrame:
 
 @pytest.fixture
 def sample_contract(sample_df) -> ContractTimeseries:
-    """Create a sample contract for testing."""
+    """A Sports contract holding sample_df."""
     return ContractTimeseries(
         contract_id="TEST_CONTRACT",
         category="Sports",
@@ -58,13 +55,12 @@ def sample_contract(sample_df) -> ContractTimeseries:
 
 @pytest.fixture
 def sample_dataset(sample_df) -> MarketDataset:
-    """Create a sample dataset with multiple contracts for testing."""
+    """Sports, Politics and Economics contracts built from sample_df with perturbed prices."""
     dataset = MarketDataset()
 
     for i, category in enumerate(["Sports", "Politics", "Economics"]):
         np.random.seed(42 + i)
         df = sample_df.copy()
-        # Add some variation
         df["price_c"] = df["price_c"] + np.random.normal(0, 2, len(df))
         df["volume"] = (df["volume"] * (1 + 0.1 * i)).astype(int)
 
@@ -80,7 +76,7 @@ def sample_dataset(sample_df) -> MarketDataset:
 
 @pytest.fixture
 def empty_df() -> pd.DataFrame:
-    """Create an empty DataFrame for edge case testing."""
+    """An empty frame with price, volume and quote columns and a UTC DatetimeIndex."""
     return pd.DataFrame(
         columns=["price_c", "volume", "yes_bid_c", "yes_ask_c"],
         index=pd.DatetimeIndex([], tz="UTC"),
@@ -89,7 +85,7 @@ def empty_df() -> pd.DataFrame:
 
 @pytest.fixture
 def single_row_df() -> pd.DataFrame:
-    """Create a single-row DataFrame for edge case testing."""
+    """A single one-minute bar with price, volume and quotes."""
     return pd.DataFrame(
         {
             "price_c": [50.0],
@@ -103,7 +99,7 @@ def single_row_df() -> pd.DataFrame:
 
 @pytest.fixture
 def df_with_nans() -> pd.DataFrame:
-    """Create a DataFrame with NaN values for edge case testing."""
+    """50 one-minute bars with NaN runs in price_c and volume and one NaN bid."""
     np.random.seed(42)
     n_rows = 50
     prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
@@ -118,7 +114,6 @@ def df_with_nans() -> pd.DataFrame:
         index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"),
     )
 
-    # Introduce NaNs
     df.loc[df.index[10:15], "price_c"] = np.nan
     df.loc[df.index[20:25], "volume"] = np.nan
     df.loc[df.index[30], "yes_bid_c"] = np.nan
@@ -128,7 +123,7 @@ def df_with_nans() -> pd.DataFrame:
 
 @pytest.fixture
 def df_with_extreme_values() -> pd.DataFrame:
-    """Create a DataFrame with extreme values for edge case testing."""
+    """50 one-minute bars whose first rows hold prices of 0 and 100 and volumes of 0 and 1e6."""
     np.random.seed(42)
     n_rows = 50
 

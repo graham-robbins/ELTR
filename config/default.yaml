@@ -1,21 +1,19 @@
-# ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets
-# Default configuration for the analysis pipeline
+# ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets.
+# Default configuration for the analysis pipeline; each section is documented
+# by the matching dataclass in src/utils/config.py.
 
-# Data paths
 data:
   base_path: "data/kalshi/kalshi_data_pull_v2"
   csv_output: "csv_output"
   metadata_file: "metadata.csv"
   schema_file: "schema_mapping.json"
 
-# Output paths
 output:
   base_path: "output"
   figures: "figures"
   tables: "tables"
   reports: "reports"
 
-# Categories for analysis
 categories:
   - Sports
   - Politics
@@ -23,18 +21,16 @@ categories:
   - Weather
   - Culture
 
-# Cleaning parameters
 cleaning:
   min_observations: 50
-  winsorize_limits: [0.01, 0.01]
-  max_spread_pct: 0.50
-  min_price: 1
-  max_price: 99
+  winsorize_limits: [0.01, 0.01]  # lower and upper tail fractions
+  max_spread_pct: 0.50  # fraction, not percent
+  min_price: 1  # cents
+  max_price: 99  # cents
   max_gap_minutes: 60
   imputation_method: "forward_fill"
   drop_zero_volume_only: false
 
-# Feature engineering parameters
 features:
   rolling_windows:
     short: 5
@@ -42,13 +38,12 @@ features:
     long: 60
   volatility:
     min_periods: 3
-    annualization_factor: 525600  # Minutes in a year
+    annualization_factor: 525600  # minutes per year
   liquidity:
     volume_ma_window: 20
   spread:
     basis_points: true
 
-# Normalization settings for cross-contract analysis
 normalization:
   spread: "zscore"
   volume: "percentile"
@@ -57,14 +52,12 @@ normalization:
   price: "minmax"
   default: "zscore"
 
-# Time binning for cross-contract plots
 time_binning:
-  mode: "lifecycle"  # lifecycle, tts_hours, event_aligned
+  mode: "lifecycle"  # lifecycle, tts, event_aligned or calendar
   n_bins: 50
   event_window_hours_pre: 24
   event_window_hours_post: 4
 
-# Microstructure analysis
 microstructure:
   event_alignment:
     interpolation_grid_minutes: 1
@@ -78,17 +71,16 @@ microstructure:
     pregame_hours: 24
     halftime_buffer_minutes: 15
   regime_classification:
-    frozen_volume_threshold: 0.1
-    thin_spread_threshold: 0.15
-    active_volume_zscore: 1.5
-    burst_volatility_k: 2.5  # κ, volatility multiplier for Volatility Burst
-    burst_volume_multiplier: 1.5  # λ, volume multiplier for Volatility Burst
-    resolution_lifecycle_threshold: 0.90  # ℓ*, lifecycle threshold for Resolution Drift
-    resolution_spread_threshold: 0.05  # spread percentile for Resolution Drift
-    resolution_volume_quantile: 0.25  # volume quantile for Resolution Drift
-    resolution_volatility_quantile: 0.25  # volatility quantile for Resolution Drift
+    frozen_volume_threshold: 0.1  # θ_F, Eq. 8 (Frozen)
+    thin_spread_threshold: 0.15  # θ_T, Eq. 9 (Thin)
+    active_volume_zscore: 1.5  # θ_A, Eq. 11 (Active Information)
+    burst_volatility_k: 2.5  # κ, Eq. 12 (Volatility Burst)
+    burst_volume_multiplier: 1.5  # λ, Eq. 12 (Volatility Burst)
+    resolution_lifecycle_threshold: 0.90  # ℓ*, Eq. 13 (Resolution Drift)
+    resolution_spread_threshold: 0.05  # quantile level for s̃*, Eq. 13 (Resolution Drift)
+    resolution_volume_quantile: 0.25  # quantile level for v*, Eq. 13 (Resolution Drift)
+    resolution_volatility_quantile: 0.25  # quantile level for σ*, Eq. 13 (Resolution Drift)
 
-# Plotting configuration
 plots:
   style: "seaborn-v0_8-whitegrid"
   figsize:
@@ -106,17 +98,14 @@ plots:
   save_format: "png"
   transparent: false
 
-# Timezone settings
 timezone:
   input: "UTC"
   output: "America/New_York"
 
-# Logging
 logging:
   level: "INFO"
   format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
   file: "logs/eltr.log"
 
-# Pipeline settings
 pipeline:
   parallel_workers: 4

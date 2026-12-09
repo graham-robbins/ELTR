@@ -1,14 +1,15 @@
 """
-ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets
+Command-line entry point for the ELTR analysis pipeline.
 
-Command-line entry point for the analysis pipeline:
-ingestion → cleaning → feature extraction → microstructure analysis →
-figures → CSV export.
+ELTR is "Episodic Liquidity and Trading Regimes in Prediction Markets"
+(paper.tex). The pipeline runs ingestion, cleaning, feature engineering,
+microstructure analysis, event-aligned trajectories, figures and CSV export,
+writing ``figures/`` and ``tables/`` under ``--output-dir``.
 
 Usage:
-    python ELTR.py --event-type sports --save-figures
-    python ELTR.py --categories Sports,Politics --output-dir results
     python ELTR.py --full-analysis
+    python ELTR.py --categories Sports,Politics --output-dir results
+    python ELTR.py --event-type economics --no-figures
 """
 
 from __future__ import annotations
@@ -52,7 +53,7 @@ class PipelineStage:
         self.logger = get_logger(f"pipeline.{name}")
 
     def run(self, data: Any) -> Any:
-        """Execute pipeline stage."""
+        """Run the stage on ``data`` and return its output."""
         raise NotImplementedError
 
 
@@ -65,7 +66,7 @@ class IngestionStage(PipelineStage):
         self.loader = KalshiDataLoader(config)
 
     def run(self, data: Any = None) -> MarketDataset:
-        """Load all market data."""
+        """Load the configured categories from CSV; ``data`` is ignored."""
         self.logger.info("Starting data ingestion")
         dataset = self.loader.load_all(
             categories=self.categories,
@@ -83,7 +84,7 @@ class CleaningStage(PipelineStage):
         self.cleaner = DataCleaner(config)
 
     def run(self, data: MarketDataset) -> tuple[MarketDataset, dict[str, CleaningStats]]:
-        """Clean market data."""
+        """Return the cleaned dataset and per-contract cleaning statistics."""
         self.logger.info("Starting data cleaning")
         cleaned, stats = self.cleaner.clean_dataset(data)
         self.logger.info(f"Cleaned {len(cleaned)} contracts")
@@ -113,7 +114,7 @@ class MicrostructureStage(PipelineStage):
         self.analyzer = MicrostructureAnalyzer(config)
 
     def run(self, data: MarketDataset) -> tuple[MarketDataset, pd.DataFrame]:
-        """Analyze market microstructure."""
+        """Return the input dataset unchanged and the per-contract microstructure summary."""
         self.logger.info("Starting microstructure analysis")
         metrics, summary_df = self.analyzer.analyze_dataset(data)
         self.logger.info(f"Analyzed microstructure for {len(metrics)} contracts")
@@ -121,7 +122,7 @@ class MicrostructureStage(PipelineStage):
 
 
 class VisualizationStage(PipelineStage):
-    """Visualization generation stage."""
+    """Figure generation stage."""
 
     def __init__(self, config: ELTRConfig, output_dir: Path | None = None):
         super().__init__("visualization", config)
@@ -129,7 +130,7 @@ class VisualizationStage(PipelineStage):
         self.plot_manager = PlotManager(config)
 
     def run(self, data: MarketDataset) -> list[Path]:
-        """Generate all visualizations."""
+        """Generate the dataset figures and return their paths."""
         self.logger.info("Starting visualization generation")
         saved_paths = self.plot_manager.generate_dataset_report(data, self.output_dir)
         self.logger.info(f"Generated {len(saved_paths)} figures")
@@ -158,11 +159,12 @@ class EventTrajectoryStage(PipelineStage):
 
 class BatchedResearchPipeline:
     """
-    Memory-safe batched research pipeline.
+    Analysis pipeline that processes contracts in fixed-size batches.
 
-    Processes contracts in batches to prevent memory crashes.
-    Ingestion and cleaning happen once, then heavy stages
-    (features, microstructure, event_trajectories) run per batch.
+    Ingestion and cleaning run once on the full dataset. Feature engineering,
+    microstructure analysis and event trajectories run one batch at a time to
+    bound peak memory; figures and tables are then built from the combined
+    results.
     """
 
     def __init__(
@@ -174,20 +176,21 @@ class BatchedResearchPipeline:
         max_contracts: int | None = None,
     ):
         """
-        Initialize batched pipeline.
+        Initialize the pipeline.
 
         Parameters
         ----------
         config : ELTRConfig | None
-            Platform configuration.
+            Configuration; ``get_config()`` if None.
         categories : list[Category] | None
-            Categories to analyze.
+            Categories to analyze; ``config.categories`` if None.
         output_dir : Path | None
-            Output directory for results.
+            Directory for ``figures/`` and ``tables/``; ``config.output.base_path``
+            if None.
         batch_size : int
             Number of contracts per batch.
         max_contracts : int | None
-            Maximum contracts to process (for testing).
+            If set, process only the first ``max_contracts`` cleaned contracts.
         """
         self.config = config or get_config()
         self.categories = categories
@@ -196,7 +199,6 @@ class BatchedResearchPipeline:
         self.max_contracts = max_contracts
         self.logger = get_logger("pipeline.batched")
 
-        # Stage instances
         self.ingestion_stage = IngestionStage(self.config, categories)
         self.cleaning_stage = CleaningStage(self.config)
         self.feature_stage = FeatureStage(self.config)
@@ -212,52 +214,47 @@ class BatchedResearchPipeline:
         export_tables: bool = True,
     ) -> dict[str, Any]:
         """
-        Execute batched pipeline.
+        Run every stage and return the results.
 
         Parameters
         ----------
         save_figures : bool
             Generate and save figures.
         export_tables : bool
-            Export summary tables.
+            Write the summary tables to ``tables/``.
 
         Returns
         -------
         dict[str, Any]
-            Pipeline results.
+            ``self.results``, with keys ``cleaning_stats``, ``dataset``,
+            ``contract_summary``, ``microstructure_summary``,
+            ``event_trajectories`` (first batch only), and ``figures`` and
+            ``exports`` when those steps run.
         """
-        self.logger.info("=" * 60)
-        self.logger.info("KALSHI PREDICTION MARKET RESEARCH PIPELINE (BATCHED)")
-        self.logger.info("=" * 60)
+        self.logger.info("Starting batched pipeline")
 
         start_time = datetime.now()
         tables_dir = self.output_dir / "tables"
         tables_dir.mkdir(parents=True, exist_ok=True)
 
-        # STAGE 1: Ingestion (once)
-        self.logger.info("[INGESTION] Starting...")
+        self.logger.info("[INGESTION] Starting")
         dataset = self.ingestion_stage.run()
-        self.logger.info(f"[INGESTION] Complete - {len(dataset)} contracts")
+        self.logger.info(f"[INGESTION] Complete: {len(dataset)} contracts")
 
-        # STAGE 2: Cleaning (once)
-        self.logger.info("[CLEANING] Starting...")
+        self.logger.info("[CLEANING] Starting")
         cleaned_dataset, cleaning_stats = self.cleaning_stage.run(dataset)
         self.results["cleaning_stats"] = cleaning_stats
-        self.logger.info(f"[CLEANING] Complete - {len(cleaned_dataset)} contracts")
+        self.logger.info(f"[CLEANING] Complete: {len(cleaned_dataset)} contracts")
 
-        # Free memory from raw dataset
         del dataset
         gc.collect()
 
-        # Get contract list
         contract_ids = list(cleaned_dataset.contracts.keys())
 
-        # Apply max_contracts limit
         if self.max_contracts is not None:
             contract_ids = contract_ids[: self.max_contracts]
             self.logger.info(f"Limited to {len(contract_ids)} contracts (--max-contracts)")
 
-        # Create batches
         n_contracts = len(contract_ids)
         batches = [
             contract_ids[i : i + self.batch_size] for i in range(0, n_contracts, self.batch_size)
@@ -268,94 +265,78 @@ class BatchedResearchPipeline:
             f"Processing {n_contracts} contracts in {n_batches} batches (size={self.batch_size})"
         )
 
-        # Accumulators for aggregated results
         all_microstructure_summaries = []
         all_trajectory_results = []
         contract_rows = []
         exporter = MetricsExporter(self.config)
         processed_dataset = MarketDataset(metadata=cleaned_dataset.metadata.copy())
 
-        # STAGE 3-5: Process each batch
         for batch_idx, batch_contract_ids in enumerate(batches):
             batch_num = batch_idx + 1
             self.logger.info(
-                f"[BATCH {batch_num}/{n_batches}] Processing {len(batch_contract_ids)} contracts..."
+                f"[BATCH {batch_num}/{n_batches}] Processing {len(batch_contract_ids)} contracts"
             )
 
-            # Create batch dataset
             batch_dataset = MarketDataset(metadata=cleaned_dataset.metadata.copy())
             for contract_id in batch_contract_ids:
                 if contract_id in cleaned_dataset.contracts:
                     batch_dataset.add(cleaned_dataset.contracts[contract_id])
 
-            # Feature engineering
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Feature engineering...")
+            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Feature engineering")
             featured_batch = self.feature_stage.run(batch_dataset)
 
-            # Microstructure analysis
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Microstructure analysis...")
+            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Microstructure analysis")
             _, micro_summary = self.microstructure_stage.run(featured_batch)
             all_microstructure_summaries.append(micro_summary)
 
-            # Event trajectories
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Event trajectory analysis...")
+            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Event trajectory analysis")
             traj_results = self.event_trajectory_stage.run(featured_batch)
             all_trajectory_results.append(traj_results)
 
             contract_rows.extend(exporter.contract_row(c) for c in featured_batch)
 
-            # Add processed contracts to final dataset
             for contract in featured_batch:
                 processed_dataset.add(contract)
 
-            # Memory cleanup
             del batch_dataset
             del featured_batch
             gc.collect()
 
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Completed")
+            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Complete")
 
-        # Aggregate results
         self.results["dataset"] = processed_dataset
         self.results["contract_summary"] = pd.DataFrame(contract_rows)
 
-        # Merge microstructure summaries
         if all_microstructure_summaries:
             self.results["microstructure_summary"] = pd.concat(
                 all_microstructure_summaries, ignore_index=True
             )
 
-        # Merge trajectory results (take structure from first, metrics are per-contract anyway)
         if all_trajectory_results:
             self.results["event_trajectories"] = all_trajectory_results[0]
 
-        # Free cleaned dataset
         del cleaned_dataset
         gc.collect()
 
-        # STAGE 6: Visualization (optional, on aggregated data)
         if save_figures:
-            self.logger.info("[VISUALIZATION] Starting...")
+            self.logger.info("[VISUALIZATION] Starting")
             figure_paths = self.visualization_stage.run(processed_dataset)
             self.results["figures"] = figure_paths
-            self.logger.info(f"[VISUALIZATION] Complete - {len(figure_paths)} figures")
+            self.logger.info(f"[VISUALIZATION] Complete: {len(figure_paths)} figures")
 
-        # STAGE 7: Final export (category summaries, transitions)
         if export_tables:
-            self.logger.info("[EXPORT] Finalizing exports...")
+            self.logger.info("[EXPORT] Writing tables")
             self._finalize_exports(tables_dir)
 
         elapsed = datetime.now() - start_time
-        self.logger.info("=" * 60)
         self.logger.info(f"Batched pipeline completed in {elapsed.total_seconds():.2f}s")
-        self.logger.info("=" * 60)
 
         self._print_summary()
 
         return self.results
 
     def _finalize_exports(self, tables_dir: Path) -> None:
-        """Write the contract, category, lifecycle and transition tables."""
+        """Write the summary tables to ``tables_dir`` as CSV and record their paths."""
 
         exporter = MetricsExporter(self.config)
         dataset = self.results.get("dataset")
@@ -374,12 +355,10 @@ class BatchedResearchPipeline:
             )
             exporter.export_regime_transitions(dataset, tables_dir / "regime_transitions.csv")
 
-        # Microstructure summary
         if "microstructure_summary" in self.results:
             micro_path = tables_dir / "microstructure_summary.csv"
             self.results["microstructure_summary"].to_csv(micro_path, index=False)
 
-        # Cleaning stats
         if "cleaning_stats" in self.results:
             stats_records = []
             for contract_id, stats in self.results["cleaning_stats"].items():
@@ -409,7 +388,7 @@ class BatchedResearchPipeline:
         }
 
     def _print_summary(self) -> None:
-        """Print pipeline execution summary."""
+        """Print a summary of the run to stdout."""
         print("\n" + "=" * 60)
         print("BATCHED PIPELINE SUMMARY")
         print("=" * 60 + "\n")
@@ -450,15 +429,15 @@ class BatchedResearchPipeline:
 
 
 def create_argument_parser() -> argparse.ArgumentParser:
-    """Create CLI argument parser."""
+    """Create the command-line argument parser."""
     parser = argparse.ArgumentParser(
         description="ELTR: Episodic Liquidity and Trading Regimes in Prediction Markets",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
     python ELTR.py --full-analysis
-    python ELTR.py --categories Sports,Politics --save-figures
-    python ELTR.py --event-type economics --output-dir results
+    python ELTR.py --categories Sports,Politics --output-dir results
+    python ELTR.py --event-type economics --no-figures
         """,
     )
 
@@ -466,35 +445,35 @@ Examples:
         "--config",
         type=str,
         default=None,
-        help="Path to configuration YAML file",
+        help="Path to a configuration YAML file (default: config/default.yaml)",
     )
 
     parser.add_argument(
         "--categories",
         type=str,
         default=None,
-        help="Comma-separated list of categories to analyze",
+        help="Comma-separated categories to analyze (default: the categories in the config)",
     )
 
     parser.add_argument(
         "--event-type",
         type=str,
         default=None,
-        help="Single event type to analyze (alias for --categories)",
+        help="Single category to analyze, case-insensitive; ignored if --categories is given",
     )
 
     parser.add_argument(
         "--output-dir",
         type=str,
         default="output",
-        help="Output directory for results",
+        help="Directory for figures/ and tables/ (default: output)",
     )
 
     parser.add_argument(
         "--save-figures",
         action="store_true",
         default=True,
-        help="Generate and save visualization figures",
+        help="No effect; figures are saved unless --no-figures is given",
     )
 
     parser.add_argument(
@@ -508,21 +487,21 @@ Examples:
         "--export-tables",
         action="store_true",
         default=True,
-        help="Export summary tables to CSV",
+        help="No effect; summary tables are always exported",
     )
 
     parser.add_argument(
         "--full-analysis",
         action="store_true",
         default=False,
-        help="Run complete analysis pipeline with all options",
+        help="No effect; every stage runs by default",
     )
 
     parser.add_argument(
         "--min-observations",
         type=int,
         default=None,
-        help="Minimum observations required per contract",
+        help="Minimum observations per contract (default: cleaning.min_observations in the config)",
     )
 
     parser.add_argument(
@@ -530,28 +509,36 @@ Examples:
         "-v",
         action="store_true",
         default=False,
-        help="Enable verbose logging",
+        help="Log at DEBUG level",
     )
 
     parser.add_argument(
         "--max-contracts",
         type=int,
         default=None,
-        help="Maximum number of contracts to process",
+        help="Process only the first N cleaned contracts",
     )
 
     parser.add_argument(
         "--batch-size",
         type=int,
         default=30,
-        help="Number of contracts to process per batch (default: 30)",
+        help="Number of contracts per batch (default: 30)",
     )
 
     return parser
 
 
 def main() -> int:
-    """Main entry point."""
+    """
+    Run the pipeline from command-line arguments.
+
+    Returns
+    -------
+    int
+        0 if at least one contract was processed, otherwise 1. Exceptions are
+        logged and re-raised.
+    """
     parser = create_argument_parser()
     args = parser.parse_args()
 
@@ -580,8 +567,7 @@ def main() -> int:
 
     save_figures = args.save_figures and not args.no_figures
 
-    # Use BatchedResearchPipeline for memory-safe processing
-    logger.info("Initializing batched research pipeline")
+    logger.info("Initializing batched pipeline")
     logger.info(f"Batch size: {args.batch_size}")
     if args.max_contracts:
         logger.info(f"Max contracts: {args.max_contracts}")
@@ -613,7 +599,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    print("=" * 60)
-    print("KALSHI PREDICTION MARKET RESEARCH PLATFORM")
-    print("=" * 60 + "\n")
     sys.exit(main())

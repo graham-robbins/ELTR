@@ -1,10 +1,5 @@
 # Python
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
-.Python
-*.so
 
 # Virtual environments
 .venv/
@@ -21,9 +16,6 @@ env/
 # OS
 .DS_Store
 Thumbs.db
-
-# Jupyter
-.ipynb_checkpoints/
 
 # Packaging and tool caches
 *.egg-info/
@@ -44,11 +36,6 @@ credentials.json
 *.aux
 *.log
 *.out
-*.toc
-*.lof
-*.lot
 *.fls
 *.fdb_latexmk
 *.synctex.gz
-*.bbl
-*.blg

@@ -1,9 +1,10 @@
 """
-Time binning utilities for cross-contract analysis.
+Lifecycle position, time bins and the one-minute grid.
 
-Provides normalized time axes for comparing contracts with different
-lifespans and event times, including the lifecycle position used by
-every other module.
+compute_lifecycle_features defines the lifecycle ratio ℓ_t (Section 2.3,
+Eq. 1) and make_lifecycle_bins the 50 equal-width lifecycle bins used
+throughout the paper. resample_to_1min puts each contract on the regular
+one-minute grid of Section 2.2.
 """
 
 from __future__ import annotations
@@ -17,7 +18,6 @@ from src.utils.logging import get_logger
 logger = get_logger("time_binning")
 
 
-# Nonlinear lifecycle bin edges
 NONLINEAR_BIN_EDGES = [0.0, 0.05, 0.20, 0.80, 0.95, 1.0]
 NONLINEAR_BIN_LABELS = [0, 1, 2, 3, 4]
 
@@ -30,45 +30,45 @@ def compute_lifecycle_features(
     exclude_post_resolution: bool = True,
 ) -> pd.DataFrame:
     """
-    Compute contract lifecycle normalization features.
+    Add the lifecycle ratio ℓ_t (Section 2.3, Eq. 1) and related columns.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with DatetimeIndex.
-    listing_time : pd.Timestamp | None
-        Contract listing time. Infers from data if None.
-    settlement_time : pd.Timestamp | None
-        Contract settlement time. Infers from data if None.
-    event_time : pd.Timestamp | None
-        Event time (for sports/econ events). Used as settlement if provided.
-    exclude_post_resolution : bool
-        If True (default), exclude observations where tts_hours < 0
-        (post-resolution). Per Section 2.3: "Observations after resolution
-        are excluded from the analysis." Set to False for debugging.
+        Frame with a DatetimeIndex; not modified.
+    listing_time : pd.Timestamp, optional
+        t_list; defaults to the first timestamp.
+    settlement_time : pd.Timestamp, optional
+        t_res; defaults to ``event_time`` if given, else the last timestamp.
+    event_time : pd.Timestamp, optional
+        Used as t_res when ``settlement_time`` is None.
+    exclude_post_resolution : bool, default True
+        Drop rows after t_res (tts_hours < 0). With the default t_res, the
+        last timestamp, no row is dropped.
 
     Returns
     -------
     pd.DataFrame
-        DataFrame with lifecycle features added:
-        - tsl_hours: Time since listing in hours
-        - tts_hours: Time to settlement in hours
-        - lifecycle_ratio: Normalized 0→1 lifecycle position
-        - lifecycle_phase: Categorical phase label
+        Copy of ``df`` with columns:
+
+        - tsl_hours: hours since t_list.
+        - tts_hours: hours to t_res.
+        - lifecycle_ratio: ℓ_t, clipped to [0, 1]; 0 when t_res <= t_list.
+        - lifecycle_phase: "early", "ramp_up", "middle", "late" or
+          "resolution", split at ℓ = 0.05, 0.20, 0.80 and 0.95.
     """
     df = df.copy()
 
     if listing_time is None:
         listing_time = df.index.min()
 
-    # Event time takes precedence over settlement time
     if settlement_time is None:
         if event_time is not None:
             settlement_time = event_time
         else:
             settlement_time = df.index.max()
 
-    # Handle timezone conversion
+    # Naive timestamps are taken to be in the index's time zone.
     if listing_time.tzinfo is None and df.index.tzinfo is not None:
         listing_time = listing_time.tz_localize(df.index.tzinfo)
     if settlement_time.tzinfo is None and df.index.tzinfo is not None:
@@ -86,7 +86,6 @@ def compute_lifecycle_features(
 
     df["lifecycle_ratio"] = df["lifecycle_ratio"].clip(0, 1)
 
-    # Add lifecycle phase using nonlinear bins
     df["lifecycle_phase"] = pd.cut(
         df["lifecycle_ratio"],
         bins=NONLINEAR_BIN_EDGES,
@@ -94,8 +93,6 @@ def compute_lifecycle_features(
         include_lowest=True,
     )
 
-    # Section 2.3: "Observations after resolution are excluded from the analysis"
-    # Filter out post-resolution observations (tts_hours < 0) unless disabled for debugging
     if exclude_post_resolution:
         pre_filter_count = len(df)
         df = df[df["tts_hours"] >= 0]
@@ -116,29 +113,34 @@ def make_lifecycle_bins(
     nonlinear: bool = False,
 ) -> pd.Series:
     """
-    Assign observations to lifecycle bins.
+    Return each observation's lifecycle bin.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with lifecycle_ratio column.
-    n_bins : int
-        Number of bins across lifecycle (ignored if nonlinear=True).
-    lifecycle_col : str
-        Name of lifecycle column.
-    nonlinear : bool
-        Use nonlinear bin edges.
+        Frame containing ``lifecycle_col``.
+    n_bins : int, default 50
+        Number of equal-width bins on [0, 1]; ignored if ``nonlinear``.
+    lifecycle_col : str, default "lifecycle_ratio"
+        Column holding ℓ_t.
+    nonlinear : bool, default False
+        Use the five bins of NONLINEAR_BIN_EDGES instead.
 
     Returns
     -------
     pd.Series
-        Integer bin labels (not float).
+        Integer bin index from 0. Bins are closed on the right, and ℓ = 0
+        falls in bin 0.
+
+    Raises
+    ------
+    ValueError
+        If ``lifecycle_col`` is missing.
     """
     if lifecycle_col not in df.columns:
         raise ValueError(f"Column {lifecycle_col} not found")
 
     if nonlinear:
-        # Use predefined nonlinear edges
         bins = pd.cut(
             df[lifecycle_col],
             bins=NONLINEAR_BIN_EDGES,
@@ -147,7 +149,6 @@ def make_lifecycle_bins(
         )
         return bins.astype(int)
     else:
-        # Linear bins
         bin_edges = np.linspace(0, 1, n_bins + 1)
         bins = pd.cut(
             df[lifecycle_col],
@@ -165,29 +166,34 @@ def make_lifecycle_bins_df(
     nonlinear: bool = False,
 ) -> pd.DataFrame:
     """
-    Assign observations to lifecycle bins, returning full DataFrame.
+    Add lifecycle_bin and lifecycle_bin_center columns.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with lifecycle_ratio column.
-    n_bins : int
-        Number of bins across lifecycle.
-    lifecycle_col : str
-        Name of lifecycle column.
-    nonlinear : bool
-        Use nonlinear bin edges.
+        Frame containing ``lifecycle_col``; not modified.
+    n_bins : int, default 50
+        Number of equal-width bins on [0, 1]; ignored if ``nonlinear``.
+    lifecycle_col : str, default "lifecycle_ratio"
+        Column holding ℓ_t.
+    nonlinear : bool, default False
+        Use the five bins of NONLINEAR_BIN_EDGES instead.
 
     Returns
     -------
     pd.DataFrame
-        DataFrame with lifecycle_bin column added.
+        Copy of ``df`` with the bin index from make_lifecycle_bins and the
+        bin's midpoint on the ℓ axis.
+
+    Raises
+    ------
+    ValueError
+        If ``lifecycle_col`` is missing.
     """
     df = df.copy()
     df["lifecycle_bin"] = make_lifecycle_bins(df, n_bins, lifecycle_col, nonlinear)
 
     if nonlinear:
-        # Compute bin centers for nonlinear case
         edges = np.array(NONLINEAR_BIN_EDGES)
         centers = (edges[:-1] + edges[1:]) / 2
         df["lifecycle_bin_center"] = df["lifecycle_bin"].map(
@@ -206,23 +212,31 @@ def make_tts_bins(
     tts_col: str = "tts_hours",
 ) -> pd.DataFrame:
     """
-    Assign observations to time-to-settlement bins.
+    Add time-to-settlement bins.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with tts_hours column.
-    bin_hours : float
-        Width of each bin in hours.
-    max_hours : float
-        Maximum hours before settlement to include.
-    tts_col : str
-        Name of TTS column.
+        Frame containing ``tts_col``; not modified.
+    bin_hours : float, default 1.0
+        Bin width in hours.
+    max_hours : float, default 48.0
+        Hours before settlement covered by the bins, a multiple of
+        ``bin_hours``. Earlier observations are clipped into the last bin
+        rather than dropped.
+    tts_col : str, default "tts_hours"
+        Column holding hours to settlement.
 
     Returns
     -------
     pd.DataFrame
-        DataFrame with tts_bin column added.
+        Copy of ``df`` with tts_bin (index from 0 at settlement) and
+        tts_bin_hours (bin midpoint in hours before settlement).
+
+    Raises
+    ------
+    ValueError
+        If ``tts_col`` is missing.
     """
     df = df.copy()
 
@@ -253,25 +267,32 @@ def make_event_aligned_bins(
     hours_post: float = 4.0,
 ) -> pd.DataFrame:
     """
-    Assign observations to event-aligned time bins.
+    Add bins of time relative to an event.
+
+    Observations outside the window from ``hours_pre`` before to
+    ``hours_post`` after the event are clipped into the edge bins rather
+    than dropped.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with DatetimeIndex.
+        Frame with a DatetimeIndex; not modified.
     event_time : pd.Timestamp
-        Event timestamp for alignment.
-    bin_minutes : float
-        Width of each bin in minutes.
-    hours_pre : float
-        Hours before event to include.
-    hours_post : float
-        Hours after event to include.
+        Alignment time; a naive timestamp is taken to be in the index's
+        time zone.
+    bin_minutes : float, default 5.0
+        Bin width in minutes.
+    hours_pre : float, default 24.0
+        Hours before the event covered by the bins.
+    hours_post : float, default 4.0
+        Hours after the event covered by the bins.
 
     Returns
     -------
     pd.DataFrame
-        DataFrame with event_bin column added.
+        Copy of ``df`` with minutes_to_event (negative after the event),
+        event_bin (index from 0 at the end of the window) and
+        event_bin_minutes (bin midpoint in minutes to the event).
     """
     df = df.copy()
 
@@ -309,27 +330,38 @@ def make_time_bins(
     nonlinear: bool = False,
 ) -> pd.DataFrame:
     """
-    Universal time binning function.
+    Add time bins in one of three modes.
+
+    Lifecycle features are computed first if ``df`` has no lifecycle_ratio
+    column.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame to bin.
-    mode : str
-        Binning mode: "lifecycle", "tts_hours", or "event_aligned".
-    n_bins : int
-        Number of bins.
-    event_time : pd.Timestamp | None
-        Event time for event_aligned mode.
-    config : ELTRConfig | None
-        Configuration object.
-    nonlinear : bool
-        Use nonlinear bin edges (lifecycle mode only).
+        Frame with a DatetimeIndex; not modified.
+    mode : {"lifecycle", "tts_hours", "event_aligned"}, default "lifecycle"
+        make_lifecycle_bins_df; make_tts_bins with 1-hour bins over
+        ``config.time_binning.event_window_hours_pre``; or
+        make_event_aligned_bins with the configured pre- and post-event
+        windows.
+    n_bins : int, default 50
+        Number of lifecycle bins ("lifecycle" mode only).
+    event_time : pd.Timestamp, optional
+        Settlement time for the lifecycle features, and the alignment time
+        in "event_aligned" mode, where it defaults to the last timestamp.
+    config : ELTRConfig, optional
+        Source of the window lengths; defaults to get_config().
+    nonlinear : bool, default False
+        Use NONLINEAR_BIN_EDGES ("lifecycle" mode only).
 
     Returns
     -------
     pd.DataFrame
-        DataFrame with time bins added.
+
+    Raises
+    ------
+    ValueError
+        If ``mode`` is not recognized.
     """
     if config is None:
         config = get_config()
@@ -367,21 +399,23 @@ def aggregate_by_bins(
     agg_dict: dict[str, str | list[str]],
 ) -> pd.DataFrame:
     """
-    Aggregate values within time bins.
+    Aggregate columns within each bin.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with bin assignments.
+        Frame containing ``bin_col``.
     bin_col : str
-        Column containing bin assignments.
-    agg_dict : dict[str, str | list[str]]
-        Mapping from column to aggregation function(s).
+        Column holding the bin index.
+    agg_dict : dict of str to str or list of str
+        Aggregation function name(s) per column; columns missing from ``df``
+        are skipped.
 
     Returns
     -------
     pd.DataFrame
-        Aggregated DataFrame indexed by bin.
+        Indexed by bin, with one ``<column>_<function>`` column per
+        aggregation; empty if no listed column is present.
     """
     agg_spec = {}
     for col, funcs in agg_dict.items():
@@ -409,27 +443,30 @@ def compute_binned_trajectory(
     smooth_window: int = 3,
 ) -> pd.DataFrame:
     """
-    Compute trajectory with percentile bands across bins.
+    Return percentiles of a column within each time bin.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame to process.
+        Frame with a DatetimeIndex.
     value_col : str
-        Column for trajectory values.
-    mode : str
-        Time binning mode.
-    n_bins : int
-        Number of bins.
-    percentiles : list[float] | None
-        Percentiles for bands. Defaults to [10, 25, 50, 75, 90].
-    smooth_window : int
-        Rolling median smoothing window.
+        Column to summarize.
+    mode : {"lifecycle", "tts_hours", "event_aligned"}, default "lifecycle"
+        Binning mode passed to make_time_bins.
+    n_bins : int, default 50
+        Number of lifecycle bins ("lifecycle" mode only).
+    percentiles : list of float, optional
+        Percentiles (0 to 100); defaults to [10, 25, 50, 75, 90].
+    smooth_window : int, default 3
+        Width of the centered rolling median applied across bins to each
+        percentile column; 1 disables smoothing.
 
     Returns
     -------
     pd.DataFrame
-        Trajectory with percentile columns.
+        One row per bin: the bin index, ``p<q>`` per percentile (q
+        truncated to an integer), count of non-null values and the bin
+        midpoint.
     """
     if percentiles is None:
         percentiles = [10, 25, 50, 75, 90]
@@ -458,7 +495,6 @@ def compute_binned_trajectory(
     centers = df.groupby(bin_col)[center_col].first()
     result = result.join(centers)
 
-    # Apply rolling median smoothing
     if smooth_window > 1:
         for col in result.columns:
             if col.startswith("p") and col != "count":
@@ -477,47 +513,46 @@ def resample_to_1min(
     price_col: str = "price_c",
 ) -> pd.DataFrame:
     """
-    Resample contract data to fixed 1-minute intervals.
+    Put a contract on a regular one-minute grid (Section 2.2).
 
-    This prevents false volatility bursts from irregular sampling.
+    The grid runs from the first to the last record. Volume and trade
+    counts are summed within each minute, and open, high, low and close
+    prices take the first, maximum, minimum and last value. Minutes without
+    a record get zero volume and zero trades, and carry the last bid, ask
+    and trade prices forward. Columns without an aggregation rule are
+    dropped.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with DatetimeIndex.
-    volume_col : str
-        Volume column name.
-    bid_col : str
-        Bid price column name.
-    ask_col : str
-        Ask price column name.
-    price_col : str
-        Trade price column name.
+        Frame with a DatetimeIndex; not modified.
+    volume_col : str, default "volume"
+        Volume column.
+    bid_col : str, default "yes_bid_c"
+        Closing best bid column.
+    ask_col : str, default "yes_ask_c"
+        Closing best ask column.
+    price_col : str, default "price_c"
+        Closing trade price column.
 
     Returns
     -------
     pd.DataFrame
-        Resampled DataFrame with regular 1-minute intervals.
     """
     df = df.copy()
 
-    # Aggregation rules
     agg_dict = {}
 
-    # Volume: sum within minute
     if volume_col in df.columns:
         agg_dict[volume_col] = "sum"
 
-    # Prices: last value (forward-fill later)
     for col in [bid_col, ask_col, price_col]:
         if col in df.columns:
             agg_dict[col] = "last"
 
-    # Trade count: sum
     if "trade_count" in df.columns:
         agg_dict["trade_count"] = "sum"
 
-    # OHLC prices
     for suffix in ["_o", "_h", "_l", "_c"]:
         col = f"price{suffix}"
         if col in df.columns:
@@ -530,7 +565,6 @@ def resample_to_1min(
             else:
                 agg_dict[col] = "last"
 
-    # Bid/ask OHLC
     for prefix in ["yes_bid", "yes_ask"]:
         for suffix in ["_h", "_l", "_c"]:
             col = f"{prefix}{suffix}"
@@ -544,12 +578,10 @@ def resample_to_1min(
 
     resampled = df.resample("1min").agg(agg_dict)
 
-    # Forward-fill prices, leave volume as 0 for missing minutes
     price_cols = [c for c in resampled.columns if "bid" in c or "ask" in c or "price" in c]
     for col in price_cols:
         resampled[col] = resampled[col].ffill()
 
-    # Fill missing volume with 0
     if volume_col in resampled.columns:
         resampled[volume_col] = resampled[volume_col].fillna(0)
     if "trade_count" in resampled.columns:

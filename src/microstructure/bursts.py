@@ -2,21 +2,16 @@
 Volume and volatility surge detection.
 
 Definitions:
-    Volume Surge:
-        z_score = (volume - rolling_mean) / rolling_std
-        surge = z_score > threshold (default 2.0)
+    Volume Surge: (v_t - mean_W(v)) / std_W(v) > threshold
+    Volatility Surge: (|r_t| - mean_W(|r|)) / std_W(|r|) > threshold
 
-        Uses 30-period rolling window with min_periods=5. Threshold of 2.0
-        corresponds to approximately 2 standard deviations, capturing
-        statistically unusual volume events (~2.3% of observations under
-        normality assumption).
+    mean_W and std_W are trailing rolling statistics over W rows (default 30)
+    that include row t and need at least 5 values; the default threshold is
+    2.0. A zero rolling standard deviation gives no surge.
 
-    Volatility Surge:
-        z_score = (|return| - rolling_mean_volatility) / rolling_std
-        surge = z_score > threshold
-
-        Uses absolute returns (abs_return, pct_return, or log_return in
-        priority order). Same z-score framework as volume surges.
+Surge counts enter the per-contract summary (analysis.py). They are not the
+Active Information and Volatility Burst states of regimes.py, which use
+W = 20 and the thresholds of Eqs. 11 and 12.
 """
 
 from __future__ import annotations
@@ -30,18 +25,27 @@ import pandas as pd
 @dataclass
 class SurgeEvent:
     """
-    Container for detected surge events.
+    One observation whose z-score exceeds the surge threshold.
 
-    A surge is detected when a metric's z-score exceeds the threshold.
-    Magnitude is the z-score value. Baseline is the rolling mean at
-    the time of detection.
+    Attributes
+    ----------
+    contract_id : str
+    timestamp : pd.Timestamp
+    surge_type : str
+        "volume" or "volatility".
+    magnitude : float
+        The z-score.
+    baseline : float
+        The rolling mean at `timestamp`.
+    duration_minutes : int | None
+        Not set by the detectors in this module.
     """
 
     contract_id: str
     timestamp: pd.Timestamp
-    surge_type: str  # "volume" or "volatility"
-    magnitude: float  # z-score magnitude
-    baseline: float  # rolling mean at surge time
+    surge_type: str
+    magnitude: float
+    baseline: float
     duration_minutes: int | None = None
 
 
@@ -52,31 +56,24 @@ def detect_volume_surges(
     lookback_window: int = 30,
 ) -> list[SurgeEvent]:
     """
-    Detect volume surge events.
-
-    Definition:
-        Volume Surge = observations where volume z-score > threshold
-        z_score = (volume - rolling_mean) / rolling_std
-
-        Uses 30-period rolling window with min_periods=5. Zero volume
-        periods are included in rolling calculations. Default threshold
-        of 2.0 captures approximately 2-sigma events.
+    Detect volume surges.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with volume data.
+        DataFrame with a volume column. Zero-volume minutes count in the
+        rolling statistics.
     contract_id : str
-        Contract identifier.
-    threshold : float
-        Z-score threshold for surge detection (default 2.0).
-    lookback_window : int
-        Rolling window size (default 30).
+        Contract identifier stored on each event.
+    threshold : float, default 2.0
+        Z-score threshold.
+    lookback_window : int, default 30
+        Rolling window in rows.
 
     Returns
     -------
     list[SurgeEvent]
-        Detected surge events.
+        One event per surge observation; empty without a volume column.
     """
     if "volume" not in df.columns:
         return []
@@ -111,30 +108,24 @@ def detect_volatility_surges(
     lookback_window: int = 30,
 ) -> list[SurgeEvent]:
     """
-    Detect volatility surge events.
-
-    Definition:
-        Volatility Surge = observations where |return| z-score > threshold
-
-        Uses absolute returns, checking for abs_return, pct_return, or
-        log_return columns in priority order. Same z-score framework as
-        volume surges with default 2.0 threshold for ~2-sigma events.
+    Detect volatility surges.
 
     Parameters
     ----------
     df : pd.DataFrame
-        DataFrame with return data.
+        DataFrame with abs_return, pct_return or log_return; the first
+        present, in that order, is used.
     contract_id : str
-        Contract identifier.
-    threshold : float
-        Z-score threshold for surge detection.
-    lookback_window : int
-        Rolling window size.
+        Contract identifier stored on each event.
+    threshold : float, default 2.0
+        Z-score threshold.
+    lookback_window : int, default 30
+        Rolling window in rows.
 
     Returns
     -------
     list[SurgeEvent]
-        Detected surge events.
+        One event per surge observation; empty without a return column.
     """
     return_col = None
     for col in ["abs_return", "pct_return", "log_return"]:

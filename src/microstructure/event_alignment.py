@@ -1,8 +1,9 @@
 """
-Event-aligned trajectory analysis for ELTR platform.
+Event-aligned trajectories.
 
-Provides event-time normalization and trajectory computation for
-cross-contract comparison with aligned temporal axes.
+Interpolates contract metrics onto a common grid of minutes relative to an
+event time and aggregates the aligned trajectories across contracts, pooled
+and by category.
 """
 
 from __future__ import annotations
@@ -25,13 +26,12 @@ from src.utils.types import (
 
 logger = get_logger("event_alignment")
 
-# Default gap threshold for masking interpolated values
 DEFAULT_GAP_THRESHOLD_MINUTES = 10.0
 
 
 @dataclass
 class AlignedTrajectory:
-    """Container for a single event-aligned trajectory."""
+    """One contract's metrics interpolated onto the event-time grid."""
 
     contract_id: ContractID
     category: Category
@@ -43,7 +43,7 @@ class AlignedTrajectory:
 
 @dataclass
 class AggregatedTrajectory:
-    """Container for aggregated trajectory statistics."""
+    """Cross-contract statistics of one metric; `category` is None when pooled."""
 
     category: Category | None
     metric: str
@@ -61,10 +61,23 @@ class AggregatedTrajectory:
 
 class EventAligner:
     """
-    Aligns contract timeseries to event time.
+    Interpolates contract metrics onto a common grid of minutes relative to
+    an event time.
 
-    Produces normalized trajectories for cross-contract comparison
-    on a common time grid relative to event occurrence.
+    Parameters
+    ----------
+    grid_hours_pre : float, default 24.0
+        Hours before event to include.
+    grid_hours_post : float, default 4.0
+        Hours after event to include.
+    grid_resolution_minutes : float, default 1.0
+        Grid spacing in minutes.
+    interpolation_method : str, default "linear"
+        "linear", "nearest" or "cubic"; any other value is treated as
+        "linear".
+    gap_threshold_minutes : float, default 10.0
+        Grid points strictly inside a gap longer than this between
+        consecutive observations are set to NaN.
     """
 
     def __init__(
@@ -75,23 +88,6 @@ class EventAligner:
         interpolation_method: str = "linear",
         gap_threshold_minutes: float = DEFAULT_GAP_THRESHOLD_MINUTES,
     ):
-        """
-        Initialize event aligner.
-
-        Parameters
-        ----------
-        grid_hours_pre : float
-            Hours before event to include.
-        grid_hours_post : float
-            Hours after event to include.
-        grid_resolution_minutes : float
-            Time grid resolution in minutes.
-        interpolation_method : str
-            Interpolation method (linear, nearest, cubic).
-        gap_threshold_minutes : float
-            Gap threshold for masking interpolated values.
-            Interpolated values spanning gaps > threshold will be masked as NaN.
-        """
         self.grid_hours_pre = grid_hours_pre
         self.grid_hours_post = grid_hours_post
         self.grid_resolution_minutes = grid_resolution_minutes
@@ -131,14 +127,16 @@ class EventAligner:
         contract : ContractTimeseries
             Contract to align.
         event_time : pd.Timestamp | datetime | None
-            Event time. Uses end of data if None.
+            Event time. Defaults to the last timestamp in the data.
         metrics : list[str] | None
-            Metrics to interpolate. Defaults to common metrics.
+            Columns to interpolate. Defaults to those of midpoint, price_c,
+            spread, spread_pct, volume, volatility_short, depth_resilience,
+            book_thinning and volume_zscore present in the data.
 
         Returns
         -------
         AlignedTrajectory | None
-            Aligned trajectory or None if insufficient data.
+            None if no metric could be interpolated.
         """
         if event_time is None:
             event_time = contract.data.index.max()
@@ -205,9 +203,11 @@ class EventAligner:
         y: np.ndarray,
     ) -> np.ndarray | None:
         """
-        Interpolate values to common time grid.
+        Interpolate y(x) onto the time grid.
 
-        Masks interpolated values that span gaps > threshold.
+        Grid points outside the range of x or inside a long gap are NaN.
+        Returns None with fewer than 3 valid points or if interpolation
+        raises.
         """
         mask = ~(np.isnan(x) | np.isnan(y))
         x_valid = x[mask]
@@ -259,7 +259,6 @@ class EventAligner:
             result = np.full_like(self._time_grid, np.nan)
             result[grid_mask] = f(self._time_grid[grid_mask])
 
-            # Mask interpolated values spanning long gaps
             result = self._mask_long_gaps(result, x_sorted)
 
             return result
@@ -274,7 +273,7 @@ class EventAligner:
         x_sorted: np.ndarray,
     ) -> np.ndarray:
         """
-        Mask interpolated values that span gaps > threshold.
+        Set grid points strictly inside gaps longer than the threshold to NaN.
 
         Parameters
         ----------
@@ -291,7 +290,6 @@ class EventAligner:
         if len(x_sorted) < 2:
             return interpolated
 
-        # Find gaps between consecutive observations
         gaps = np.diff(x_sorted)
         gap_mask = gaps > self.gap_threshold_minutes
 
@@ -300,13 +298,10 @@ class EventAligner:
 
         result = interpolated.copy()
 
-        # For each gap, mask grid points that fall within it
         for i, is_gap in enumerate(gap_mask):
             if is_gap:
                 gap_start = x_sorted[i]
                 gap_end = x_sorted[i + 1]
-
-                # Mask grid points within this gap (excluding endpoints)
                 in_gap = (self._time_grid > gap_start) & (self._time_grid < gap_end)
                 result[in_gap] = np.nan
 
@@ -317,9 +312,17 @@ class TrajectoryAggregator:
     """
     Aggregates aligned trajectories across contracts.
 
-    Computes median trajectories and percentile bands for
-    cross-contract comparison. Supports weighted aggregation
-    based on observation counts.
+    Reports the median, mean, standard deviation and percentile bands at
+    each grid point, optionally weighting each contract by its number of
+    observations.
+
+    Parameters
+    ----------
+    percentiles : list[float] | None
+        Not used; aggregate always reports the 10th, 25th, 75th and 90th
+        percentiles.
+    use_weighted : bool, default True
+        Weight each contract by its number of original observations.
     """
 
     def __init__(
@@ -327,16 +330,6 @@ class TrajectoryAggregator:
         percentiles: list[float] | None = None,
         use_weighted: bool = True,
     ):
-        """
-        Initialize aggregator.
-
-        Parameters
-        ----------
-        percentiles : list[float] | None
-            Percentiles for bands. Defaults to [10, 25, 75, 90].
-        use_weighted : bool
-            Use weighted aggregation based on observation counts.
-        """
         self.percentiles = percentiles or [10, 25, 75, 90]
         self.use_weighted = use_weighted
 
@@ -351,8 +344,6 @@ class TrajectoryAggregator:
         """
         Aggregate trajectories for a single metric.
 
-        Uses weighted median/percentiles based on observation counts.
-
         Parameters
         ----------
         trajectories : list[AlignedTrajectory]
@@ -361,15 +352,17 @@ class TrajectoryAggregator:
             Metric to aggregate.
         category : Category | None
             Filter by category. All if None.
-        normalize : bool
-            Normalize values before aggregating.
-        norm_method : str
-            Normalization method.
+        normalize : bool, default True
+            Normalize each trajectory before aggregating.
+        norm_method : str, default "zscore"
+            "zscore", "minmax" or "anchor" (divide by the value at the middle
+            grid point); any other value leaves the trajectory unchanged.
 
         Returns
         -------
         AggregatedTrajectory | None
-            Aggregated trajectory or None if no data.
+            None if no trajectory has the metric. std and count are
+            unweighted.
         """
         if category is not None:
             trajectories = [t for t in trajectories if t.category == category]
@@ -383,7 +376,7 @@ class TrajectoryAggregator:
         n_points = len(time_grid)
 
         all_values = np.full((len(valid_trajs), n_points), np.nan)
-        weights = np.ones(len(valid_trajs))  # Default uniform weights
+        weights = np.ones(len(valid_trajs))
 
         for i, traj in enumerate(valid_trajs):
             values = traj.values[metric]
@@ -393,16 +386,13 @@ class TrajectoryAggregator:
 
             all_values[i, :] = values
 
-            # Extract observation count for weighting
             if self.use_weighted and "n_original_obs" in traj.metadata:
                 weights[i] = traj.metadata["n_original_obs"]
 
-        # Normalize weights
         weights = weights / weights.sum() if weights.sum() > 0 else weights
 
         with np.errstate(all="ignore"):
             if self.use_weighted:
-                # Weighted aggregation
                 median = self._weighted_percentile_by_column(all_values, weights, 50)
                 mean = self._weighted_mean_by_column(all_values, weights)
                 p10 = self._weighted_percentile_by_column(all_values, weights, 10)
@@ -410,7 +400,6 @@ class TrajectoryAggregator:
                 p75 = self._weighted_percentile_by_column(all_values, weights, 75)
                 p90 = self._weighted_percentile_by_column(all_values, weights, 90)
             else:
-                # Unweighted aggregation
                 median = np.nanmedian(all_values, axis=0)
                 mean = np.nanmean(all_values, axis=0)
                 p10 = np.nanpercentile(all_values, 10, axis=0)
@@ -443,7 +432,10 @@ class TrajectoryAggregator:
         percentile: float,
     ) -> np.ndarray:
         """
-        Compute weighted percentile for each column.
+        Compute a weighted percentile for each column.
+
+        The result is the smallest value whose cumulative weight reaches the
+        percentile, without interpolation.
 
         Parameters
         ----------
@@ -472,7 +464,6 @@ class TrajectoryAggregator:
             valid_data = col_data[valid_mask]
             valid_weights = weights[valid_mask]
 
-            # Normalize weights for this column
             w_sum = valid_weights.sum()
             if w_sum == 0:
                 result[j] = np.nanmedian(valid_data)
@@ -480,15 +471,12 @@ class TrajectoryAggregator:
 
             valid_weights = valid_weights / w_sum
 
-            # Sort by data values
             sort_idx = np.argsort(valid_data)
             sorted_data = valid_data[sort_idx]
             sorted_weights = valid_weights[sort_idx]
 
-            # Compute cumulative weights
             cum_weights = np.cumsum(sorted_weights)
 
-            # Find value at percentile
             target = percentile / 100.0
             idx = np.searchsorted(cum_weights, target)
             idx = min(idx, len(sorted_data) - 1)
@@ -542,7 +530,7 @@ class TrajectoryAggregator:
         values: np.ndarray,
         method: str,
     ) -> np.ndarray:
-        """Normalize a single trajectory."""
+        """Normalize one trajectory; see `norm_method` in aggregate."""
         valid_mask = ~np.isnan(values)
         if valid_mask.sum() < 2:
             return values
@@ -596,11 +584,12 @@ class TrajectoryAggregator:
         trajectories : list[AlignedTrajectory]
             Trajectories to aggregate.
         metrics : list[str] | None
-            Metrics to aggregate.
-        by_category : bool
-            Separate aggregations by category.
-        normalize : bool
-            Normalize before aggregating.
+            Metrics to aggregate. Defaults to every metric in any trajectory.
+        by_category : bool, default True
+            Also aggregate each category separately; the pooled aggregate is
+            always included.
+        normalize : bool, default True
+            Z-score each trajectory before aggregating.
 
         Returns
         -------
@@ -637,21 +626,16 @@ class TrajectoryAggregator:
 
 class EventTrajectoryAnalyzer:
     """
-    Main event trajectory analysis orchestrator.
+    Aligns each contract to the end of its data and aggregates the z-scored
+    trajectories, pooled and by category.
 
-    Coordinates alignment and aggregation to produce
-    signature trajectory plots for ELTR.
+    Parameters
+    ----------
+    config : ELTRConfig | None
+        Platform configuration. Uses the global configuration if None.
     """
 
     def __init__(self, config: ELTRConfig | None = None):
-        """
-        Initialize analyzer.
-
-        Parameters
-        ----------
-        config : ELTRConfig | None
-            Platform configuration.
-        """
         self.config = config or get_config()
 
         event_config = self.config.microstructure.event_alignment
@@ -668,14 +652,14 @@ class EventTrajectoryAnalyzer:
         metrics: list[str] | None = None,
     ) -> dict[str, list[AggregatedTrajectory]]:
         """
-        Analyze entire dataset for event trajectories.
+        Align every contract in a dataset and aggregate the trajectories.
 
         Parameters
         ----------
         dataset : MarketDataset
             Dataset to analyze.
         metrics : list[str] | None
-            Metrics to analyze.
+            Metrics to align. Defaults as in EventAligner.align_contract.
 
         Returns
         -------
@@ -690,7 +674,7 @@ class EventTrajectoryAnalyzer:
             if aligned is not None:
                 trajectories.append(aligned)
 
-        logger.info(f"Successfully aligned {len(trajectories)} contracts")
+        logger.info(f"Aligned {len(trajectories)} of {len(dataset)} contracts")
 
         if not trajectories:
             return {}
@@ -709,13 +693,10 @@ class EventTrajectoryAnalyzer:
         dataset: MarketDataset,
     ) -> dict[str, AggregatedTrajectory]:
         """
-        Compute signature trajectories for ELTR.
+        Aggregate the signature metrics.
 
-        Produces median trajectories for:
-        - Midprice evolution
-        - Spread tightening
-        - Depth dynamics
-        - Volatility ramp
+        The metrics are midpoint, spread, spread_pct, volatility_short,
+        volume_zscore and depth_resilience.
 
         Parameters
         ----------
@@ -725,7 +706,8 @@ class EventTrajectoryAnalyzer:
         Returns
         -------
         dict[str, AggregatedTrajectory]
-            Signature trajectories.
+            Keyed "{metric}_overall" for the pooled aggregate and
+            "{metric}_{category}" for each category.
         """
         signature_metrics = [
             "midpoint",
@@ -760,14 +742,14 @@ def compute_event_trajectories(
     config: ELTRConfig | None = None,
 ) -> dict[str, list[AggregatedTrajectory]]:
     """
-    Convenience function for event trajectory analysis.
+    Align and aggregate event trajectories with EventTrajectoryAnalyzer.
 
     Parameters
     ----------
     dataset : MarketDataset
         Dataset to analyze.
     config : ELTRConfig | None
-        Platform configuration.
+        Platform configuration. Uses the global configuration if None.
 
     Returns
     -------
