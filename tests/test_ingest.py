@@ -24,10 +24,12 @@ class TestTimestampParser:
     def test_parse_utc_timestamps(self):
         """Test parsing UTC timestamp strings."""
         parser = TimestampParser()
-        series = pd.Series([
-            "2024-01-01 12:00:00+00:00",
-            "2024-01-02 12:00:00+00:00",
-        ])
+        series = pd.Series(
+            [
+                "2024-01-01 12:00:00+00:00",
+                "2024-01-02 12:00:00+00:00",
+            ]
+        )
         result = parser.parse(series)
 
         assert len(result) == 2
@@ -61,14 +63,16 @@ class TestSchemaValidator:
         config = load_config()
         validator = SchemaValidator(config.data.schema_path)
 
-        df = pd.DataFrame({
-            "datetime": ["2024-01-01"],
-            "price_c": [50.0],
-            "yes_bid_c": [49.0],
-            "yes_ask_c": [51.0],
-            "volume": [100],
-            "contract_id": ["TEST"],
-        })
+        df = pd.DataFrame(
+            {
+                "datetime": ["2024-01-01"],
+                "price_c": [50.0],
+                "yes_bid_c": [49.0],
+                "yes_ask_c": [51.0],
+                "volume": [100],
+                "contract_id": ["TEST"],
+            }
+        )
 
         is_valid, missing = validator.validate_timeseries(df)
         assert isinstance(is_valid, bool)
@@ -84,9 +88,12 @@ class TestContractLoader:
         parser = TimestampParser()
         loader = ContractLoader(config, parser)
 
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         freq = loader._detect_frequency(df)
         assert freq == DataFrequency.MINUTE
@@ -97,9 +104,12 @@ class TestContractLoader:
         parser = TimestampParser()
         loader = ContractLoader(config, parser)
 
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="D", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="D", tz="UTC"),
+        )
 
         freq = loader._detect_frequency(df)
         assert freq == DataFrequency.DAY

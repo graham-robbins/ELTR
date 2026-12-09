@@ -216,8 +216,7 @@ class CategoryPlotter(BasePlotter):
         fig, ax = plt.subplots(figsize=self.plot_config.figsize.single)
 
         colors = [
-            self.plot_config.category_colors.get(cat, "#333333")
-            for cat in category_data.keys()
+            self.plot_config.category_colors.get(cat, "#333333") for cat in category_data.keys()
         ]
 
         if plot_type == "bar":
@@ -289,10 +288,7 @@ class CategoryPlotter(BasePlotter):
 
         fig, ax = plt.subplots(figsize=self.plot_config.figsize.single)
 
-        colors = [
-            self.plot_config.category_colors.get(cat, "#333333")
-            for cat in df.columns
-        ]
+        colors = [self.plot_config.category_colors.get(cat, "#333333") for cat in df.columns]
 
         ax.stackplot(df.index, df.T.values, labels=df.columns, colors=colors, alpha=0.8)
         ax.legend(loc="upper left")
@@ -305,9 +301,7 @@ class CategoryPlotter(BasePlotter):
 
         return fig
 
-    def _aggregate_by_category(
-        self, dataset: MarketDataset, metric: str
-    ) -> dict[str, float]:
+    def _aggregate_by_category(self, dataset: MarketDataset, metric: str) -> dict[str, float]:
         """Aggregate metric by category."""
         result = {}
         for category in dataset.categories:
@@ -395,7 +389,9 @@ class SpreadTighteningPlotter(BasePlotter):
                         ax.plot(
                             binned.index / n_bins,
                             normalized,
-                            alpha=0.15, linewidth=0.5, color=color,
+                            alpha=0.15,
+                            linewidth=0.5,
+                            color=color,
                         )
 
             if all_curves:
@@ -494,7 +490,9 @@ class LiquidityTrajectoryPlotter(BasePlotter):
                     volume_curves.append(normalized)
 
                 if "depth_resilience" in df.columns:
-                    depth_binned = aggregate_by_bins(df, "lifecycle_bin", {"depth_resilience": "median"})
+                    depth_binned = aggregate_by_bins(
+                        df, "lifecycle_bin", {"depth_resilience": "median"}
+                    )
                     if len(depth_binned) > 5:
                         depth_curves.append(depth_binned["depth_resilience_median"])
 
@@ -614,7 +612,9 @@ class VolatilityBurstPlotter(BasePlotter):
                             # Only sum volatility from burst observations
                             burst_data = bin_data[bin_data["is_burst"]]
                             if len(burst_data) > 0:
-                                burst_intensity_sum[cat_idx, bin_idx] += burst_data[volatility_metric].sum()
+                                burst_intensity_sum[cat_idx, bin_idx] += burst_data[
+                                    volatility_metric
+                                ].sum()
                                 burst_counts[cat_idx, bin_idx] += len(burst_data)
 
         with np.errstate(all="ignore"):
@@ -636,7 +636,9 @@ class VolatilityBurstPlotter(BasePlotter):
 
         # Top: Mean Burst Intensity
         im1 = axes[0].imshow(
-            mean_burst_intensity, aspect="auto", cmap="YlOrRd",
+            mean_burst_intensity,
+            aspect="auto",
+            cmap="YlOrRd",
             extent=[0, 1, n_categories - 0.5, -0.5],
         )
         axes[0].set_yticks(range(n_categories))
@@ -647,7 +649,9 @@ class VolatilityBurstPlotter(BasePlotter):
 
         # Bottom: Burst Frequency
         im2 = axes[1].imshow(
-            burst_frequency, aspect="auto", cmap="Blues",
+            burst_frequency,
+            aspect="auto",
+            cmap="Blues",
             extent=[0, 1, n_categories - 0.5, -0.5],
         )
         axes[1].set_yticks(range(n_categories))
@@ -752,8 +756,11 @@ class RegimeOccupancyPlotter(BasePlotter):
             for regime in all_regimes:
                 color = self.REGIME_COLORS.get(regime, "#333333")
                 ax.bar(
-                    x, regime_data[regime],
-                    width, label=regime, bottom=bottom,
+                    x,
+                    regime_data[regime],
+                    width,
+                    label=regime,
+                    bottom=bottom,
                     color=color,
                 )
                 bottom += np.array(regime_data[regime])
@@ -763,8 +770,11 @@ class RegimeOccupancyPlotter(BasePlotter):
                 color = self.REGIME_COLORS.get(regime, "#333333")
                 offset = (i - len(all_regimes) / 2 + 0.5) * bar_width
                 ax.bar(
-                    x + offset, regime_data[regime],
-                    bar_width, label=regime, color=color,
+                    x + offset,
+                    regime_data[regime],
+                    bar_width,
+                    label=regime,
+                    color=color,
                 )
 
         ax.set_xticks(x)
@@ -835,12 +845,15 @@ class RegimeOccupancyPlotter(BasePlotter):
         fig, ax = plt.subplots(figsize=self.plot_config.figsize.heatmap)
 
         sns.heatmap(
-            matrix_norm, ax=ax,
+            matrix_norm,
+            ax=ax,
             xticklabels=all_regimes,
             yticklabels=all_regimes,
-            annot=True, fmt=".2f",
+            annot=True,
+            fmt=".2f",
             cmap="Blues",
-            vmin=0, vmax=1,
+            vmin=0,
+            vmax=1,
         )
 
         ax.set_xlabel("To State")
@@ -863,8 +876,11 @@ class CategoryFingerprintPlotter(BasePlotter):
     """
 
     DEFAULT_METRICS = [
-        "spread", "volume", "volatility_short",
-        "depth_resilience", "book_thinning",
+        "spread",
+        "volume",
+        "volatility_short",
+        "depth_resilience",
+        "book_thinning",
     ]
 
     def plot(
@@ -910,9 +926,9 @@ class CategoryFingerprintPlotter(BasePlotter):
                 else:
                     category_profiles[category][metric] = 0
 
-        available_metrics = [m for m in metrics if any(
-            m in profile for profile in category_profiles.values()
-        )]
+        available_metrics = [
+            m for m in metrics if any(m in profile for profile in category_profiles.values())
+        ]
 
         if len(available_metrics) < 3:
             fig, ax = plt.subplots()

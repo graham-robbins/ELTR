@@ -32,6 +32,7 @@ DEFAULT_GAP_THRESHOLD_MINUTES = 10.0
 @dataclass
 class AlignedTrajectory:
     """Container for a single event-aligned trajectory."""
+
     contract_id: ContractID
     category: Category
     event_time: pd.Timestamp
@@ -43,6 +44,7 @@ class AlignedTrajectory:
 @dataclass
 class AggregatedTrajectory:
     """Container for aggregated trajectory statistics."""
+
     category: Category | None
     metric: str
     time_grid: np.ndarray
@@ -185,9 +187,15 @@ class EventAligner:
     def _get_default_metrics(self, df: pd.DataFrame) -> list[str]:
         """Get default metrics to align."""
         candidates = [
-            "midpoint", "price_c", "spread", "spread_pct",
-            "volume", "volatility_short", "depth_resilience",
-            "book_thinning", "volume_zscore",
+            "midpoint",
+            "price_c",
+            "spread",
+            "spread_pct",
+            "volume",
+            "volatility_short",
+            "depth_resilience",
+            "book_thinning",
+            "volume_zscore",
         ]
         return [m for m in candidates if m in df.columns]
 
@@ -217,28 +225,32 @@ class EventAligner:
         try:
             if self.interpolation_method == "linear":
                 f = interpolate.interp1d(
-                    x_sorted, y_sorted,
+                    x_sorted,
+                    y_sorted,
                     kind="linear",
                     fill_value=np.nan,
                     bounds_error=False,
                 )
             elif self.interpolation_method == "nearest":
                 f = interpolate.interp1d(
-                    x_sorted, y_sorted,
+                    x_sorted,
+                    y_sorted,
                     kind="nearest",
                     fill_value=np.nan,
                     bounds_error=False,
                 )
             elif self.interpolation_method == "cubic":
                 f = interpolate.interp1d(
-                    x_sorted, y_sorted,
+                    x_sorted,
+                    y_sorted,
                     kind="cubic",
                     fill_value=np.nan,
                     bounds_error=False,
                 )
             else:
                 f = interpolate.interp1d(
-                    x_sorted, y_sorted,
+                    x_sorted,
+                    y_sorted,
                     kind="linear",
                     fill_value=np.nan,
                     bounds_error=False,
@@ -611,7 +623,8 @@ class TrajectoryAggregator:
             metric_results = []
             for category in categories:
                 agg = self.aggregate(
-                    trajectories, metric,
+                    trajectories,
+                    metric,
                     category=category,
                     normalize=normalize,
                 )

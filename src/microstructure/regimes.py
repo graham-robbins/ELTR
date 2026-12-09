@@ -47,6 +47,7 @@ class MicrostructureState(Enum):
 
     See module docstring for threshold definitions and equation references.
     """
+
     FROZEN = auto()
     THIN = auto()
     BASELINE = auto()
@@ -119,15 +120,13 @@ def compute_microstructure_regime(
     raw_rolling_volume = None
 
     if "pct_return" in df.columns:
-        raw_rolling_volatility = df["pct_return"].abs().rolling(
-            window=rolling_window, min_periods=3
-        ).mean()
+        raw_rolling_volatility = (
+            df["pct_return"].abs().rolling(window=rolling_window, min_periods=3).mean()
+        )
         df["rolling_volatility"] = raw_rolling_volatility
 
     if "volume" in df.columns:
-        raw_rolling_volume = df["volume"].rolling(
-            window=rolling_window, min_periods=1
-        ).mean()
+        raw_rolling_volume = df["volume"].rolling(window=rolling_window, min_periods=1).mean()
 
     # Volatility burst detection (Section 3.2, Eq. 12)
     if raw_rolling_volatility is not None and "pct_return" in df.columns:
@@ -184,19 +183,23 @@ def compute_microstructure_regime(
 
     # Frozen market: v_t = 0 OR v_t < θ_F * v̄_t (Eq. 8)
     if raw_rolling_volume is not None:
-        frozen_mask = (df["volume"] == 0) | (df["volume"] < raw_rolling_volume * frozen_volume_threshold)
+        frozen_mask = (df["volume"] == 0) | (
+            df["volume"] < raw_rolling_volume * frozen_volume_threshold
+        )
         states[frozen_mask] = MicrostructureState.FROZEN.value
 
     df["microstructure_state"] = states
-    df["microstructure_state_name"] = df["microstructure_state"].map({
-        MicrostructureState.FROZEN.value: "frozen",
-        MicrostructureState.THIN.value: "thin",
-        MicrostructureState.BASELINE.value: "baseline",
-        MicrostructureState.ACTIVE_INFORMATION.value: "active_info",
-        MicrostructureState.VOLATILITY_BURST.value: "volatility_burst",
-        MicrostructureState.RESOLUTION_DRIFT.value: "resolution_drift",
-        MicrostructureState.UNKNOWN.value: "unknown",
-    })
+    df["microstructure_state_name"] = df["microstructure_state"].map(
+        {
+            MicrostructureState.FROZEN.value: "frozen",
+            MicrostructureState.THIN.value: "thin",
+            MicrostructureState.BASELINE.value: "baseline",
+            MicrostructureState.ACTIVE_INFORMATION.value: "active_info",
+            MicrostructureState.VOLATILITY_BURST.value: "volatility_burst",
+            MicrostructureState.RESOLUTION_DRIFT.value: "resolution_drift",
+            MicrostructureState.UNKNOWN.value: "unknown",
+        }
+    )
     df["regime_transition"] = (
         df["microstructure_state"] != df["microstructure_state"].shift(1)
     ).astype(int)

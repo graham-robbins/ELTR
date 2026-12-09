@@ -14,6 +14,7 @@ import pandas as pd
 
 try:
     from joblib import Parallel, delayed
+
     JOBLIB_AVAILABLE = True
 except ImportError:
     JOBLIB_AVAILABLE = False
@@ -51,6 +52,7 @@ class MicrostructureMetrics:
     holds the spread percentiles, spread collapse slope, liquidity
     resilience and surge counts.
     """
+
     contract_id: ContractID
     category: Category
     avg_spread: float
@@ -90,9 +92,7 @@ class MicrostructureAnalyzer:
 
         self.surge_config = micro_config.surge_detection
 
-    def analyze_contract(
-        self, contract: ContractTimeseries
-    ) -> MicrostructureMetrics:
+    def analyze_contract(self, contract: ContractTimeseries) -> MicrostructureMetrics:
         """Analyze single contract microstructure."""
         df = contract.data
         surge = self.surge_config
@@ -111,7 +111,9 @@ class MicrostructureAnalyzer:
         avg_spread = df["spread"].mean() if "spread" in df.columns else np.nan
         avg_spread_pct = df["spread_pct"].mean() if "spread_pct" in df.columns else np.nan
         avg_volume = df["volume"].mean() if "volume" in df.columns else np.nan
-        volatility = df["rolling_volatility"].mean() if "rolling_volatility" in df.columns else np.nan
+        volatility = (
+            df["rolling_volatility"].mean() if "rolling_volatility" in df.columns else np.nan
+        )
 
         depth_resilience = compute_depth_resilience(df)
         avg_resilience = depth_resilience.mean() if not depth_resilience.empty else np.nan
@@ -157,8 +159,7 @@ class MicrostructureAnalyzer:
         if JOBLIB_AVAILABLE and self.n_jobs != 1 and len(contracts) > 1:
             logger.info(f"Using parallel processing with {self.n_jobs} workers")
             all_metrics = Parallel(n_jobs=self.n_jobs)(
-                delayed(self._safe_analyze_contract)(contract)
-                for contract in contracts
+                delayed(self._safe_analyze_contract)(contract) for contract in contracts
             )
             # Filter out None values from failed analyses
             all_metrics = [m for m in all_metrics if m is not None]
@@ -172,12 +173,12 @@ class MicrostructureAnalyzer:
 
         summary_df = self._metrics_to_dataframe(all_metrics)
 
-        logger.info(f"Microstructure analysis complete ({len(all_metrics)}/{len(contracts)} contracts)")
+        logger.info(
+            f"Microstructure analysis complete ({len(all_metrics)}/{len(contracts)} contracts)"
+        )
         return all_metrics, summary_df
 
-    def _safe_analyze_contract(
-        self, contract: ContractTimeseries
-    ) -> MicrostructureMetrics | None:
+    def _safe_analyze_contract(self, contract: ContractTimeseries) -> MicrostructureMetrics | None:
         """
         Safely analyze a single contract, catching and logging errors.
 
@@ -194,14 +195,10 @@ class MicrostructureAnalyzer:
         try:
             return self.analyze_contract(contract)
         except Exception as e:
-            logger.warning(
-                f"Failed to analyze contract {contract.contract_id}: {e}"
-            )
+            logger.warning(f"Failed to analyze contract {contract.contract_id}: {e}")
             return None
 
-    def compute_category_aggregates(
-        self, dataset: MarketDataset
-    ) -> pd.DataFrame:
+    def compute_category_aggregates(self, dataset: MarketDataset) -> pd.DataFrame:
         """Compute aggregate microstructure stats by category."""
         records = []
 
@@ -221,15 +218,17 @@ class MicrostructureAnalyzer:
                 if "rolling_volatility" in df.columns:
                     volatilities.extend(df["rolling_volatility"].dropna().tolist())
 
-            records.append({
-                "category": category,
-                "n_contracts": len(cat_contracts),
-                "avg_spread": np.mean(spreads) if spreads else np.nan,
-                "median_spread": np.median(spreads) if spreads else np.nan,
-                "avg_volume": np.mean(volumes) if volumes else np.nan,
-                "total_volume": np.sum(volumes) if volumes else 0,
-                "avg_volatility": np.mean(volatilities) if volatilities else np.nan,
-            })
+            records.append(
+                {
+                    "category": category,
+                    "n_contracts": len(cat_contracts),
+                    "avg_spread": np.mean(spreads) if spreads else np.nan,
+                    "median_spread": np.median(spreads) if spreads else np.nan,
+                    "avg_volume": np.mean(volumes) if volumes else np.nan,
+                    "total_volume": np.sum(volumes) if volumes else 0,
+                    "avg_volatility": np.mean(volatilities) if volatilities else np.nan,
+                }
+            )
 
         return pd.DataFrame(records)
 
@@ -251,9 +250,7 @@ class MicrostructureAnalyzer:
 
         return np.mean(components)
 
-    def _metrics_to_dataframe(
-        self, metrics: list[MicrostructureMetrics]
-    ) -> pd.DataFrame:
+    def _metrics_to_dataframe(self, metrics: list[MicrostructureMetrics]) -> pd.DataFrame:
         """Convert metrics list to DataFrame."""
         records = []
         for m in metrics:

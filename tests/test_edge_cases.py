@@ -123,9 +123,11 @@ class TestNaNHandling:
 
     def test_imputer_all_nan_column(self):
         """Test Imputer when entire column is NaN."""
-        df = pd.DataFrame({
-            "price": [np.nan, np.nan, np.nan],
-        })
+        df = pd.DataFrame(
+            {
+                "price": [np.nan, np.nan, np.nan],
+            }
+        )
         imputer = Imputer()
         result = imputer.impute(df, columns=["price"])
         # All values remain NaN (no valid values to propagate)
@@ -133,18 +135,22 @@ class TestNaNHandling:
 
     def test_winsorizer_all_nan_column(self):
         """Test Winsorizer when entire column is NaN."""
-        df = pd.DataFrame({
-            "returns": [np.nan, np.nan, np.nan],
-        })
+        df = pd.DataFrame(
+            {
+                "returns": [np.nan, np.nan, np.nan],
+            }
+        )
         winsorizer = Winsorizer()
         result, n_modified = winsorizer.winsorize(df, columns=["returns"])
         assert n_modified == 0
 
     def test_price_validator_all_nan(self):
         """Test PriceValidator when all prices are NaN."""
-        df = pd.DataFrame({
-            "price_c": [np.nan, np.nan, np.nan],
-        })
+        df = pd.DataFrame(
+            {
+                "price_c": [np.nan, np.nan, np.nan],
+            }
+        )
         validator = PriceValidator()
         result = validator.validate(df)
         # Should be valid (empty series has no violations)
@@ -156,12 +162,15 @@ class TestExtremeValues:
 
     def test_price_at_boundaries(self, config):
         """Test prices exactly at boundaries."""
-        df = pd.DataFrame({
-            "price_c": [0.0, 100.0, 50.0],
-            "volume": [100, 100, 100],
-            "yes_bid_c": [0.0, 99.0, 49.0],
-            "yes_ask_c": [1.0, 100.0, 51.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [0.0, 100.0, 50.0],
+                "volume": [100, 100, 100],
+                "yes_bid_c": [0.0, 99.0, 49.0],
+                "yes_ask_c": [1.0, 100.0, 51.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         contract = ContractTimeseries(
             contract_id="BOUNDARY",
@@ -178,12 +187,15 @@ class TestExtremeValues:
 
     def test_zero_volume(self, config):
         """Test handling of zero volume."""
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-            "volume": [0, 0, 100],
-            "yes_bid_c": [49.0, 50.0, 51.0],
-            "yes_ask_c": [51.0, 52.0, 53.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+                "volume": [0, 0, 100],
+                "yes_bid_c": [49.0, 50.0, 51.0],
+                "yes_ask_c": [51.0, 52.0, 53.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         extractor = LiquidityFeatures()
         result = extractor.extract(df)
@@ -195,10 +207,13 @@ class TestExtremeValues:
 
     def test_very_large_values(self):
         """Test handling of very large values."""
-        df = pd.DataFrame({
-            "price_c": [50.0, 50.0, 50.0],
-            "volume": [1, 1e12, 1],  # Very large volume
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 50.0, 50.0],
+                "volume": [1, 1e12, 1],  # Very large volume
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         extractor = LiquidityFeatures()
         result = extractor.extract(df)
@@ -242,9 +257,12 @@ class TestMissingColumns:
 
     def test_return_features_missing_price(self):
         """Test ReturnFeatures when price column is missing."""
-        df = pd.DataFrame({
-            "volume": [100, 200, 300],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "volume": [100, 200, 300],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         extractor = ReturnFeatures()
         result = extractor.extract(df)
@@ -253,9 +271,12 @@ class TestMissingColumns:
 
     def test_spread_features_missing_bid_ask(self):
         """Test SpreadFeatures when bid/ask columns are missing."""
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         extractor = SpreadFeatures()
         result = extractor.extract(df)
@@ -268,11 +289,14 @@ class TestDataTypeEdgeCases:
 
     def test_integer_prices(self):
         """Test handling of integer prices (should work with float operations)."""
-        df = pd.DataFrame({
-            "price_c": [50, 51, 52],  # integers
-            "yes_bid_c": [49, 50, 51],
-            "yes_ask_c": [51, 52, 53],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50, 51, 52],  # integers
+                "yes_bid_c": [49, 50, 51],
+                "yes_ask_c": [51, 52, 53],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         extractor = SpreadFeatures()
         result = extractor.extract(df)
@@ -282,9 +306,11 @@ class TestDataTypeEdgeCases:
 
     def test_non_datetime_index(self, config):
         """Test validation catches non-datetime index."""
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-        })  # Default integer index
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+            }
+        )  # Default integer index
 
         ContractTimeseries(
             contract_id="BAD_INDEX",
@@ -326,10 +352,13 @@ class TestPostResolutionFiltering:
 
     def test_exclude_post_resolution_default(self):
         """Test that post-resolution observations are excluded by default."""
-        df = pd.DataFrame({
-            "price_c": [50.0] * 10,
-            "volume": [100] * 10,
-        }, index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0] * 10,
+                "volume": [100] * 10,
+            },
+            index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"),
+        )
 
         # Settlement at hour 5, so hours 6-9 are post-resolution
         settlement_time = df.index[5]
@@ -346,10 +375,13 @@ class TestPostResolutionFiltering:
 
     def test_exclude_post_resolution_disabled(self):
         """Test that post-resolution observations are kept when disabled."""
-        df = pd.DataFrame({
-            "price_c": [50.0] * 10,
-            "volume": [100] * 10,
-        }, index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0] * 10,
+                "volume": [100] * 10,
+            },
+            index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"),
+        )
 
         # Settlement at hour 5
         settlement_time = df.index[5]
@@ -367,10 +399,13 @@ class TestPostResolutionFiltering:
 
     def test_no_filtering_when_all_pre_resolution(self):
         """Test no filtering when all observations are pre-resolution."""
-        df = pd.DataFrame({
-            "price_c": [50.0] * 10,
-            "volume": [100] * 10,
-        }, index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0] * 10,
+                "volume": [100] * 10,
+            },
+            index=pd.date_range("2024-01-01", periods=10, freq="h", tz="UTC"),
+        )
 
         # Settlement at last observation (default behavior)
         result = compute_lifecycle_features(df)
@@ -381,10 +416,13 @@ class TestPostResolutionFiltering:
 
     def test_lifecycle_features_empty_after_filtering(self):
         """Test handling when all observations would be filtered."""
-        df = pd.DataFrame({
-            "price_c": [50.0] * 5,
-            "volume": [100] * 5,
-        }, index=pd.date_range("2024-01-01 10:00", periods=5, freq="h", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0] * 5,
+                "volume": [100] * 5,
+            },
+            index=pd.date_range("2024-01-01 10:00", periods=5, freq="h", tz="UTC"),
+        )
 
         # Settlement before all observations
         settlement_time = pd.Timestamp("2024-01-01 05:00", tz="UTC")
@@ -402,17 +440,23 @@ class TestPostResolutionFiltering:
 class TestFrozenAndResolutionDrift:
     """Frozen follows Eq. 8 alone; Resolution Drift (Eq. 13) is reachable."""
 
-    @pytest.mark.parametrize("volume,expected", [
-        (0, MicrostructureState.FROZEN),
-        (100, MicrostructureState.BASELINE),
-    ])
+    @pytest.mark.parametrize(
+        "volume,expected",
+        [
+            (0, MicrostructureState.FROZEN),
+            (100, MicrostructureState.BASELINE),
+        ],
+    )
     def test_frozen_depends_on_volume_not_returns(self, volume, expected):
         """A zero return with positive volume is not Frozen."""
-        df = pd.DataFrame({
-            "volume": [volume] * 5,
-            "pct_return": [0.0] * 5,
-            "spread_pct": [0.02] * 5,
-        }, index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "volume": [volume] * 5,
+                "pct_return": [0.0] * 5,
+                "spread_pct": [0.02] * 5,
+            },
+            index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"),
+        )
 
         result = compute_microstructure_regime(df)
 
@@ -421,12 +465,15 @@ class TestFrozenAndResolutionDrift:
     def test_quiet_late_trading_is_resolution_drift(self):
         """Steady traded minutes with tight spreads and no price movement after ℓ = 0.9."""
         n = 100
-        df = pd.DataFrame({
-            "volume": [10] * n,
-            "pct_return": [0.0] * n,
-            "spread_pct": [0.02] * n,
-            "lifecycle_ratio": np.linspace(0, 1, n),
-        }, index=pd.date_range("2024-01-01", periods=n, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "volume": [10] * n,
+                "pct_return": [0.0] * n,
+                "spread_pct": [0.02] * n,
+                "lifecycle_ratio": np.linspace(0, 1, n),
+            },
+            index=pd.date_range("2024-01-01", periods=n, freq="min", tz="UTC"),
+        )
 
         result = compute_microstructure_regime(df)
 
@@ -456,12 +503,15 @@ class TestMicrostructureRegimeEdgeCases:
 
     def test_regime_all_nan_returns(self):
         """Test regime classification when all returns are NaN."""
-        df = pd.DataFrame({
-            "price_c": [50.0] * 5,
-            "volume": [100] * 5,
-            "pct_return": [np.nan] * 5,
-            "spread_pct": [0.02] * 5,
-        }, index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0] * 5,
+                "volume": [100] * 5,
+                "pct_return": [np.nan] * 5,
+                "spread_pct": [0.02] * 5,
+            },
+            index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"),
+        )
 
         result = compute_microstructure_regime(df)
 

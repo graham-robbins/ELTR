@@ -29,9 +29,11 @@ class TestImputer:
     def test_forward_fill(self):
         """Test forward fill imputation."""
         imputer = Imputer(method=ImputationMethod.FORWARD_FILL)
-        df = pd.DataFrame({
-            "price": [50.0, np.nan, np.nan, 55.0],
-        })
+        df = pd.DataFrame(
+            {
+                "price": [50.0, np.nan, np.nan, 55.0],
+            }
+        )
 
         result = imputer.impute(df, columns=["price"])
 
@@ -42,9 +44,11 @@ class TestImputer:
     def test_linear_interpolation(self):
         """Test linear interpolation."""
         imputer = Imputer(method=ImputationMethod.LINEAR)
-        df = pd.DataFrame({
-            "price": [50.0, np.nan, 60.0],
-        })
+        df = pd.DataFrame(
+            {
+                "price": [50.0, np.nan, 60.0],
+            }
+        )
 
         result = imputer.impute(df, columns=["price"])
 
@@ -53,10 +57,12 @@ class TestImputer:
     def test_bid_ask_imputation(self):
         """Test specialized bid-ask imputation."""
         imputer = Imputer()
-        df = pd.DataFrame({
-            "yes_bid_c": [49.0, np.nan, 51.0],
-            "yes_ask_c": [51.0, np.nan, 53.0],
-        })
+        df = pd.DataFrame(
+            {
+                "yes_bid_c": [49.0, np.nan, 51.0],
+                "yes_ask_c": [51.0, np.nan, 53.0],
+            }
+        )
 
         result = imputer.impute_bid_ask(df)
 
@@ -70,9 +76,11 @@ class TestWinsorizer:
     def test_winsorize_outliers(self):
         """Test outlier winsorization."""
         winsorizer = Winsorizer(limits=(0.1, 0.1))
-        df = pd.DataFrame({
-            "returns": [0.01, 0.02, -0.5, 0.03, 0.5, 0.02],
-        })
+        df = pd.DataFrame(
+            {
+                "returns": [0.01, 0.02, -0.5, 0.03, 0.5, 0.02],
+            }
+        )
 
         result, n_modified = winsorizer.winsorize(df, columns=["returns"])
 
@@ -84,9 +92,11 @@ class TestWinsorizer:
         """Test that most values are preserved and only tails are modified."""
         winsorizer = Winsorizer(limits=(0.01, 0.01))
         np.random.seed(42)  # Deterministic for reproducibility
-        df = pd.DataFrame({
-            "returns": np.random.normal(0, 0.01, 100).tolist(),
-        })
+        df = pd.DataFrame(
+            {
+                "returns": np.random.normal(0, 0.01, 100).tolist(),
+            }
+        )
 
         result, n_modified = winsorizer.winsorize(df, columns=["returns"])
 
@@ -109,9 +119,11 @@ class TestPriceValidator:
     def test_valid_prices(self):
         """Test validation passes for valid prices."""
         validator = PriceValidator(min_price=0, max_price=100)
-        df = pd.DataFrame({
-            "price_c": [25.0, 50.0, 75.0],
-        })
+        df = pd.DataFrame(
+            {
+                "price_c": [25.0, 50.0, 75.0],
+            }
+        )
 
         result = validator.validate(df)
 
@@ -121,9 +133,11 @@ class TestPriceValidator:
     def test_invalid_prices(self):
         """Test validation fails for invalid prices."""
         validator = PriceValidator(min_price=0, max_price=100)
-        df = pd.DataFrame({
-            "price_c": [-5.0, 50.0, 150.0],
-        })
+        df = pd.DataFrame(
+            {
+                "price_c": [-5.0, 50.0, 150.0],
+            }
+        )
 
         result = validator.validate(df)
 
@@ -137,10 +151,12 @@ class TestSpreadValidator:
     def test_valid_spreads(self):
         """Test validation passes for normal spreads."""
         validator = SpreadValidator(max_spread_pct=0.5)
-        df = pd.DataFrame({
-            "yes_bid_c": [48.0, 49.0, 50.0],
-            "yes_ask_c": [52.0, 51.0, 52.0],
-        })
+        df = pd.DataFrame(
+            {
+                "yes_bid_c": [48.0, 49.0, 50.0],
+                "yes_ask_c": [52.0, 51.0, 52.0],
+            }
+        )
 
         result = validator.validate(df)
 
@@ -149,10 +165,12 @@ class TestSpreadValidator:
     def test_wide_spreads(self):
         """Test validation fails for wide spreads."""
         validator = SpreadValidator(max_spread_pct=0.1)
-        df = pd.DataFrame({
-            "yes_bid_c": [20.0],
-            "yes_ask_c": [80.0],
-        })
+        df = pd.DataFrame(
+            {
+                "yes_bid_c": [20.0],
+                "yes_ask_c": [80.0],
+            }
+        )
 
         result = validator.validate(df)
 
@@ -165,9 +183,12 @@ class TestTimestampValidator:
     def test_valid_timestamps(self):
         """Test validation passes for valid timestamps."""
         validator = TimestampValidator()
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         result = validator.validate(df)
 
@@ -176,9 +197,11 @@ class TestTimestampValidator:
     def test_non_datetime_index(self):
         """Test validation fails for non-datetime index."""
         validator = TimestampValidator()
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-        })
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+            }
+        )
 
         result = validator.validate(df)
 
@@ -193,12 +216,15 @@ class TestDataCleaner:
         config = load_config()
         cleaner = DataCleaner(config)
 
-        df = pd.DataFrame({
-            "price_c": [50.0, np.nan, 52.0, 53.0, 54.0],
-            "volume": [100, 150, 200, 250, 300],
-            "yes_bid_c": [49.0, 49.0, 51.0, 52.0, 53.0],
-            "yes_ask_c": [51.0, 51.0, 53.0, 54.0, 55.0],
-        }, index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, np.nan, 52.0, 53.0, 54.0],
+                "volume": [100, 150, 200, 250, 300],
+                "yes_bid_c": [49.0, 49.0, 51.0, 52.0, 53.0],
+                "yes_ask_c": [51.0, 51.0, 53.0, 54.0, 55.0],
+            },
+            index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"),
+        )
 
         contract = ContractTimeseries(
             contract_id="TEST",
@@ -218,9 +244,12 @@ class TestDataCleaner:
         config.cleaning.min_observations = 100  # High threshold
         cleaner = DataCleaner(config)
 
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         contract = ContractTimeseries(
             contract_id="TEST",

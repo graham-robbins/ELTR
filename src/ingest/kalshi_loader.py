@@ -26,7 +26,7 @@ from src.utils.types import (
 )
 
 # Security: Pattern for valid contract IDs (alphanumeric, underscore, hyphen only)
-VALID_CONTRACT_ID_PATTERN = re.compile(r'^[a-zA-Z0-9_\-]+$')
+VALID_CONTRACT_ID_PATTERN = re.compile(r"^[a-zA-Z0-9_\-]+$")
 
 
 def sanitize_contract_id(contract_id: str) -> str:
@@ -85,7 +85,7 @@ def sanitize_filename(filename: str) -> str:
 
     # Check for path traversal attempts in the original input
     # Reject rather than silently sanitize to alert caller of potential attack
-    if '..' in filename or '/' in filename or '\\' in filename:
+    if ".." in filename or "/" in filename or "\\" in filename:
         raise ValueError(f"Invalid filename (contains path components): '{filename}'")
 
     return filename
@@ -649,9 +649,7 @@ class KalshiDataLoader:
             input_tz=self.config.timezone.input,
             output_tz=self.config.timezone.output,
         )
-        self.contract_loader = ContractLoader(
-            self.config, self.timestamp_parser, self.validator
-        )
+        self.contract_loader = ContractLoader(self.config, self.timestamp_parser, self.validator)
         self.metadata_loader = MetadataLoader(self.config, self.validator)
 
     def load_all(
@@ -754,12 +752,14 @@ class KalshiDataLoader:
                 continue
 
             for filepath in category_path.glob("*.csv"):
-                records.append({
-                    "contract_id": filepath.stem,
-                    "category": category,
-                    "filepath": str(filepath),
-                    "file_size_kb": filepath.stat().st_size / 1024,
-                })
+                records.append(
+                    {
+                        "contract_id": filepath.stem,
+                        "category": category,
+                        "filepath": str(filepath),
+                        "file_size_kb": filepath.stat().st_size / 1024,
+                    }
+                )
 
         return pd.DataFrame(records)
 

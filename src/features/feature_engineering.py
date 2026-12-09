@@ -150,11 +150,7 @@ class VolatilityFeatures(FeatureExtractor):
 
         for name, window in self.windows.items():
             col_name = f"volatility_{name}"
-            df[col_name] = (
-                df[return_col]
-                .rolling(window=window, min_periods=self.min_periods)
-                .std()
-            )
+            df[col_name] = df[return_col].rolling(window=window, min_periods=self.min_periods).std()
 
             df[f"{col_name}_ann"] = df[col_name] * np.sqrt(self.annualization_factor)
 
@@ -183,9 +179,7 @@ class VolatilityFeatures(FeatureExtractor):
                 return col
         return None
 
-    def _parkinson_volatility(
-        self, high: pd.Series, low: pd.Series, window: int = 20
-    ) -> pd.Series:
+    def _parkinson_volatility(self, high: pd.Series, low: pd.Series, window: int = 20) -> pd.Series:
         """
         Compute Parkinson volatility estimator.
 
@@ -240,13 +234,9 @@ class LiquidityFeatures(FeatureExtractor):
         if "volume" not in df.columns:
             return df
 
-        df["volume_ma"] = df["volume"].rolling(
-            window=self.volume_ma_window, min_periods=1
-        ).mean()
+        df["volume_ma"] = df["volume"].rolling(window=self.volume_ma_window, min_periods=1).mean()
 
-        df["volume_std"] = df["volume"].rolling(
-            window=self.volume_ma_window, min_periods=1
-        ).std()
+        df["volume_std"] = df["volume"].rolling(window=self.volume_ma_window, min_periods=1).std()
 
         df["volume_zscore"] = np.where(
             df["volume_std"] > 0,
@@ -336,9 +326,7 @@ class SpreadFeatures(FeatureExtractor):
                 return col
         return None
 
-    def _compute_effective_spread(
-        self, df: pd.DataFrame, bid_col: str, ask_col: str
-    ) -> pd.Series:
+    def _compute_effective_spread(self, df: pd.DataFrame, bid_col: str, ask_col: str) -> pd.Series:
         """
         Compute effective spread using trade prices.
 
@@ -451,9 +439,7 @@ class RegimeFeatures(FeatureExtractor):
         df["is_market_hours"] = self._is_market_hours(df.index)
 
         if self.event_time is not None:
-            df["minutes_to_event"] = self._compute_minutes_to_event(
-                df.index, self.event_time
-            )
+            df["minutes_to_event"] = self._compute_minutes_to_event(df.index, self.event_time)
             df["regime"] = self._classify_regime(df)
 
         df["session_start"] = self._is_session_start(df.index)
@@ -466,9 +452,7 @@ class RegimeFeatures(FeatureExtractor):
         hours = index.hour
         return ((hours >= 9) & (hours < 16)).astype(int)
 
-    def _compute_minutes_to_event(
-        self, index: pd.DatetimeIndex, event_time: datetime
-    ) -> pd.Series:
+    def _compute_minutes_to_event(self, index: pd.DatetimeIndex, event_time: datetime) -> pd.Series:
         """Compute minutes until event."""
         event_ts = pd.Timestamp(event_time)
         if event_ts.tzinfo is None:
@@ -690,13 +674,19 @@ class FeatureEngineer:
                 ),
                 resolution_lifecycle_threshold=self.config.microstructure.regime_classification.resolution_lifecycle_threshold,
                 resolution_spread_threshold=getattr(
-                    self.config.microstructure.regime_classification, "resolution_spread_threshold", 0.05
+                    self.config.microstructure.regime_classification,
+                    "resolution_spread_threshold",
+                    0.05,
                 ),
                 resolution_volume_quantile=getattr(
-                    self.config.microstructure.regime_classification, "resolution_volume_quantile", 0.25
+                    self.config.microstructure.regime_classification,
+                    "resolution_volume_quantile",
+                    0.25,
                 ),
                 resolution_volatility_quantile=getattr(
-                    self.config.microstructure.regime_classification, "resolution_volatility_quantile", 0.25
+                    self.config.microstructure.regime_classification,
+                    "resolution_volatility_quantile",
+                    0.25,
                 ),
             ),
         ]
@@ -726,8 +716,7 @@ class FeatureEngineer:
             df = resample_to_1min(df)
         except Exception as e:
             logger.warning(
-                f"Resampling failed for {contract.contract_id}: {e}. "
-                "Proceeding with original data."
+                f"Resampling failed for {contract.contract_id}: {e}. Proceeding with original data."
             )
 
         for extractor in self.extractors:
@@ -735,8 +724,7 @@ class FeatureEngineer:
                 df = extractor.extract(df)
             except Exception as e:
                 logger.warning(
-                    f"Feature extraction failed for {contract.contract_id} "
-                    f"({extractor.name}): {e}"
+                    f"Feature extraction failed for {contract.contract_id} ({extractor.name}): {e}"
                 )
 
         return ContractTimeseries(
@@ -775,20 +763,23 @@ class FeatureEngineer:
 
     def get_feature_names(self) -> list[str]:
         """Get list of all feature names produced."""
-        dummy_df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-            "price_o": [49.0, 50.0, 51.0],
-            "price_h": [51.0, 52.0, 53.0],
-            "price_l": [48.0, 49.0, 50.0],
-            "volume": [100, 150, 200],
-            "trade_count": [10, 15, 20],
-            "yes_bid_c": [49.0, 50.0, 51.0],
-            "yes_ask_c": [51.0, 52.0, 53.0],
-            "yes_bid_h": [50.0, 51.0, 52.0],
-            "yes_bid_l": [48.0, 49.0, 50.0],
-            "yes_ask_h": [52.0, 53.0, 54.0],
-            "yes_ask_l": [50.0, 51.0, 52.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min"))
+        dummy_df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+                "price_o": [49.0, 50.0, 51.0],
+                "price_h": [51.0, 52.0, 53.0],
+                "price_l": [48.0, 49.0, 50.0],
+                "volume": [100, 150, 200],
+                "trade_count": [10, 15, 20],
+                "yes_bid_c": [49.0, 50.0, 51.0],
+                "yes_ask_c": [51.0, 52.0, 53.0],
+                "yes_bid_h": [50.0, 51.0, 52.0],
+                "yes_bid_l": [48.0, 49.0, 50.0],
+                "yes_ask_h": [52.0, 53.0, 54.0],
+                "yes_ask_l": [50.0, 51.0, 52.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min"),
+        )
 
         original_cols = set(dummy_df.columns)
 
@@ -799,9 +790,7 @@ class FeatureEngineer:
         return sorted(new_cols)
 
 
-def engineer_features(
-    dataset: MarketDataset, config: ELTRConfig | None = None
-) -> MarketDataset:
+def engineer_features(dataset: MarketDataset, config: ELTRConfig | None = None) -> MarketDataset:
     """
     Convenience function to engineer features for dataset.
 

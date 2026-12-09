@@ -76,12 +76,15 @@ class TestFullPipeline:
         config.cleaning.min_observations = 10
 
         # Create contract with very few observations
-        df = pd.DataFrame({
-            "price_c": [50.0, 51.0, 52.0],
-            "volume": [100, 150, 200],
-            "yes_bid_c": [49.0, 50.0, 51.0],
-            "yes_ask_c": [51.0, 52.0, 53.0],
-        }, index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 51.0, 52.0],
+                "volume": [100, 150, 200],
+                "yes_bid_c": [49.0, 50.0, 51.0],
+                "yes_ask_c": [51.0, 52.0, 53.0],
+            },
+            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
+        )
 
         contract = ContractTimeseries(
             contract_id="SMALL_CONTRACT",
@@ -260,20 +263,23 @@ class TestLifecycleIntegration:
         prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
         prices = np.clip(prices, 1, 99)
 
-        df = pd.DataFrame({
-            "price_c": prices,
-            "price_o": prices - np.random.uniform(0, 1, n_rows),
-            "price_h": prices + np.random.uniform(0, 2, n_rows),
-            "price_l": prices - np.random.uniform(0, 2, n_rows),
-            "volume": np.random.randint(10, 1000, n_rows),
-            "trade_count": np.random.randint(1, 50, n_rows),
-            "yes_bid_c": prices - np.random.uniform(0.5, 2, n_rows),
-            "yes_ask_c": prices + np.random.uniform(0.5, 2, n_rows),
-            "yes_bid_h": prices - np.random.uniform(0, 1, n_rows),
-            "yes_bid_l": prices - np.random.uniform(1, 3, n_rows),
-            "yes_ask_h": prices + np.random.uniform(1, 3, n_rows),
-            "yes_ask_l": prices + np.random.uniform(0, 1, n_rows),
-        }, index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": prices,
+                "price_o": prices - np.random.uniform(0, 1, n_rows),
+                "price_h": prices + np.random.uniform(0, 2, n_rows),
+                "price_l": prices - np.random.uniform(0, 2, n_rows),
+                "volume": np.random.randint(10, 1000, n_rows),
+                "trade_count": np.random.randint(1, 50, n_rows),
+                "yes_bid_c": prices - np.random.uniform(0.5, 2, n_rows),
+                "yes_ask_c": prices + np.random.uniform(0.5, 2, n_rows),
+                "yes_bid_h": prices - np.random.uniform(0, 1, n_rows),
+                "yes_bid_l": prices - np.random.uniform(1, 3, n_rows),
+                "yes_ask_h": prices + np.random.uniform(1, 3, n_rows),
+                "yes_ask_l": prices + np.random.uniform(0, 1, n_rows),
+            },
+            index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"),
+        )
 
         contract = ContractTimeseries(
             contract_id="POST_RESOLUTION_TEST",

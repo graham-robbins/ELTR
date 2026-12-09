@@ -450,10 +450,7 @@ def compute_binned_trajectory(
         valid = group[value_col].dropna()
         if len(valid) == 0:
             return pd.Series({f"p{int(p)}": np.nan for p in percentiles})
-        return pd.Series({
-            f"p{int(p)}": valid.quantile(p / 100)
-            for p in percentiles
-        })
+        return pd.Series({f"p{int(p)}": valid.quantile(p / 100) for p in percentiles})
 
     result = df.groupby(bin_col).apply(compute_percentiles, include_groups=False)
     result["count"] = df.groupby(bin_col)[value_col].count()
@@ -465,9 +462,9 @@ def compute_binned_trajectory(
     if smooth_window > 1:
         for col in result.columns:
             if col.startswith("p") and col != "count":
-                result[col] = result[col].rolling(
-                    window=smooth_window, min_periods=1, center=True
-                ).median()
+                result[col] = (
+                    result[col].rolling(window=smooth_window, min_periods=1, center=True).median()
+                )
 
     return result.reset_index()
 

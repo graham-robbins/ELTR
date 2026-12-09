@@ -316,9 +316,7 @@ def normalize_cross_contract(
                 else:
                     df[norm_col] = 0.5
             elif method == "percentile":
-                df[norm_col] = df[column].apply(
-                    lambda x: (all_values < x).sum() / len(all_values)
-                )
+                df[norm_col] = df[column].apply(lambda x: (all_values < x).sum() / len(all_values))
         else:
             df[norm_col] = normalize_series(df[column], method=method)
 

@@ -108,6 +108,6 @@ def compute_spread_percentiles(
     result = {}
 
     for p in percentiles:
-        result[f"spread_p{int(p*100)}"] = spread.quantile(p)
+        result[f"spread_p{int(p * 100)}"] = spread.quantile(p)
 
     return result

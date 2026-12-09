@@ -77,7 +77,9 @@ class MetricsExporter:
             "avg_volume": _column_mean(df, "volume"),
             "total_volume": float(df["volume"].sum()) if "volume" in df.columns else np.nan,
             "avg_volatility": _column_mean(df, "rolling_volatility"),
-            "max_volatility": float(df["rolling_volatility"].max()) if "rolling_volatility" in df.columns else np.nan,
+            "max_volatility": float(df["rolling_volatility"].max())
+            if "rolling_volatility" in df.columns
+            else np.nan,
             "regime_entropy": np.nan,
             "dominant_regime": "unknown",
         }
@@ -99,7 +101,9 @@ class MetricsExporter:
                 if col not in df.columns:
                     continue
                 for i, phase in enumerate(phases):
-                    in_phase = (df["lifecycle_ratio"] >= i / 4) & (df["lifecycle_ratio"] < (i + 1) / 4)
+                    in_phase = (df["lifecycle_ratio"] >= i / 4) & (
+                        df["lifecycle_ratio"] < (i + 1) / 4
+                    )
                     if in_phase.any():
                         row[f"lifecycle_{col}_{phase}"] = float(df.loc[in_phase, col].median())
 
@@ -114,19 +118,25 @@ class MetricsExporter:
         Aggregate contract rows by category (Table 1): contract-weighted means
         of the contract-level averages, and the median contract duration.
         """
-        pct_cols = [f"pct_{state}" for state in STATE_NAMES if f"pct_{state}" in contract_summary.columns]
+        pct_cols = [
+            f"pct_{state}" for state in STATE_NAMES if f"pct_{state}" in contract_summary.columns
+        ]
         grouped = contract_summary.groupby("category")
-        df = pd.DataFrame({
-            "n_contracts": grouped.size(),
-            "total_observations": grouped["n_observations"].sum(),
-            "avg_spread": grouped["avg_spread"].mean(),
-            "avg_spread_pct": grouped["avg_spread_pct"].mean(),
-            "avg_volume": grouped["avg_volume"].mean(),
-            "avg_volatility": grouped["avg_volatility"].mean(),
-            "median_duration_hours": grouped["duration_hours"].median(),
-            "avg_regime_entropy": grouped["regime_entropy"].mean(),
-        })
-        df = df.join(contract_summary[pct_cols].fillna(0).groupby(contract_summary["category"]).mean())
+        df = pd.DataFrame(
+            {
+                "n_contracts": grouped.size(),
+                "total_observations": grouped["n_observations"].sum(),
+                "avg_spread": grouped["avg_spread"].mean(),
+                "avg_spread_pct": grouped["avg_spread_pct"].mean(),
+                "avg_volume": grouped["avg_volume"].mean(),
+                "avg_volatility": grouped["avg_volatility"].mean(),
+                "median_duration_hours": grouped["duration_hours"].median(),
+                "avg_regime_entropy": grouped["regime_entropy"].mean(),
+            }
+        )
+        df = df.join(
+            contract_summary[pct_cols].fillna(0).groupby(contract_summary["category"]).mean()
+        )
         df = df.reset_index()
         _write(df, output_path, "category summary")
         return df
@@ -157,7 +167,9 @@ class MetricsExporter:
             medians.append(per_bin.reset_index())
 
         per_contract = pd.concat(medians, ignore_index=True)
-        per_contract = pd.concat([per_contract, per_contract.assign(category="All")], ignore_index=True)
+        per_contract = pd.concat(
+            [per_contract, per_contract.assign(category="All")], ignore_index=True
+        )
         grouped = per_contract.groupby(["category", "lifecycle_bin"])
         stats = {}
         for metric in LIFECYCLE_METRICS:

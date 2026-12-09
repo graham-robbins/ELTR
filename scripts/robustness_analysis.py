@@ -75,9 +75,7 @@ def main() -> None:
 
     counts = state_counts()
 
-    table = pd.DataFrame({
-        name: 100 * c.sum() / c.to_numpy().sum() for name, c in counts.items()
-    }).T
+    table = pd.DataFrame({name: 100 * c.sum() / c.to_numpy().sum() for name, c in counts.items()}).T
     table["n_obs"] = [int(c.to_numpy().sum()) for c in counts.values()]
     table.index.name = "specification"
     table.to_csv(output_dir / "robustness_table.csv")
@@ -88,13 +86,15 @@ def main() -> None:
     draws = rng.integers(0, len(default), size=(N_BOOTSTRAP, len(default)))
     resampled = default[draws].sum(axis=1)
     shares = 100 * resampled / resampled.sum(axis=1, keepdims=True)
-    ci = pd.DataFrame({
-        "state": STATE_NAMES,
-        "mean": shares.mean(axis=0),
-        "std": shares.std(axis=0),
-        "ci_2.5": np.percentile(shares, 2.5, axis=0),
-        "ci_97.5": np.percentile(shares, 97.5, axis=0),
-    })
+    ci = pd.DataFrame(
+        {
+            "state": STATE_NAMES,
+            "mean": shares.mean(axis=0),
+            "std": shares.std(axis=0),
+            "ci_2.5": np.percentile(shares, 2.5, axis=0),
+            "ci_97.5": np.percentile(shares, 97.5, axis=0),
+        }
+    )
     ci.to_csv(output_dir / "bootstrap_ci.csv", index=False)
     print(ci.round(2).to_string(index=False))
 

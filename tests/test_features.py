@@ -31,20 +31,23 @@ def create_sample_df(n_rows: int = 100) -> pd.DataFrame:
     prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
     prices = np.clip(prices, 1, 99)
 
-    return pd.DataFrame({
-        "price_c": prices,
-        "price_o": prices - np.random.uniform(0, 1, n_rows),
-        "price_h": prices + np.random.uniform(0, 2, n_rows),
-        "price_l": prices - np.random.uniform(0, 2, n_rows),
-        "volume": np.random.randint(10, 1000, n_rows),
-        "trade_count": np.random.randint(1, 50, n_rows),
-        "yes_bid_c": prices - np.random.uniform(0.5, 2, n_rows),
-        "yes_ask_c": prices + np.random.uniform(0.5, 2, n_rows),
-        "yes_bid_h": prices - np.random.uniform(0, 1, n_rows),
-        "yes_bid_l": prices - np.random.uniform(1, 3, n_rows),
-        "yes_ask_h": prices + np.random.uniform(1, 3, n_rows),
-        "yes_ask_l": prices + np.random.uniform(0, 1, n_rows),
-    }, index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"))
+    return pd.DataFrame(
+        {
+            "price_c": prices,
+            "price_o": prices - np.random.uniform(0, 1, n_rows),
+            "price_h": prices + np.random.uniform(0, 2, n_rows),
+            "price_l": prices - np.random.uniform(0, 2, n_rows),
+            "volume": np.random.randint(10, 1000, n_rows),
+            "trade_count": np.random.randint(1, 50, n_rows),
+            "yes_bid_c": prices - np.random.uniform(0.5, 2, n_rows),
+            "yes_ask_c": prices + np.random.uniform(0.5, 2, n_rows),
+            "yes_bid_h": prices - np.random.uniform(0, 1, n_rows),
+            "yes_bid_l": prices - np.random.uniform(1, 3, n_rows),
+            "yes_ask_h": prices + np.random.uniform(1, 3, n_rows),
+            "yes_ask_l": prices + np.random.uniform(0, 1, n_rows),
+        },
+        index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"),
+    )
 
 
 class TestReturnFeatures:
@@ -350,12 +353,15 @@ class TestLifecycleFeatures:
         prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
         prices = np.clip(prices, 1, 99)
 
-        df = pd.DataFrame({
-            "price_c": prices,
-            "volume": np.random.randint(10, 1000, n_rows),
-            "yes_bid_c": prices - 1,
-            "yes_ask_c": prices + 1,
-        }, index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": prices,
+                "volume": np.random.randint(10, 1000, n_rows),
+                "yes_bid_c": prices - 1,
+                "yes_ask_c": prices + 1,
+            },
+            index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"),
+        )
 
         # Set settlement to be at the midpoint
         settlement_time = df.index[50]
@@ -390,12 +396,15 @@ class TestMicrostructureRegimeFeatures:
         extractor = MicrostructureRegimeFeatures()
 
         # Create data with zero volume
-        df = pd.DataFrame({
-            "price_c": [50.0, 50.5, 51.0, 51.5, 52.0],
-            "volume": [100, 0, 100, 100, 100],  # Zero volume at index 1
-            "pct_return": [0.01, 0.01, 0.01, 0.01, 0.01],
-            "spread_pct": [0.02, 0.02, 0.02, 0.02, 0.02],
-        }, index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0, 50.5, 51.0, 51.5, 52.0],
+                "volume": [100, 0, 100, 100, 100],  # Zero volume at index 1
+                "pct_return": [0.01, 0.01, 0.01, 0.01, 0.01],
+                "spread_pct": [0.02, 0.02, 0.02, 0.02, 0.02],
+            },
+            index=pd.date_range("2024-01-01", periods=5, freq="min", tz="UTC"),
+        )
 
         result = extractor.extract(df)
 
@@ -410,12 +419,15 @@ class TestMicrostructureRegimeFeatures:
         )
 
         # Create data where last row has very low volume
-        df = pd.DataFrame({
-            "price_c": [50.0] * 10,
-            "volume": [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 5],
-            "pct_return": [0.01] * 10,
-            "spread_pct": [0.02] * 10,
-        }, index=pd.date_range("2024-01-01", periods=10, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0] * 10,
+                "volume": [1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 5],
+                "pct_return": [0.01] * 10,
+                "spread_pct": [0.02] * 10,
+            },
+            index=pd.date_range("2024-01-01", periods=10, freq="min", tz="UTC"),
+        )
 
         result = extractor.extract(df)
 
@@ -429,12 +441,15 @@ class TestMicrostructureRegimeFeatures:
         )
 
         # Create data with wide spread
-        df = pd.DataFrame({
-            "price_c": [50.0] * 10,
-            "volume": [100] * 10,
-            "pct_return": [0.01] * 10,
-            "spread_pct": [0.05, 0.05, 0.05, 0.05, 0.05, 0.20, 0.20, 0.20, 0.05, 0.05],
-        }, index=pd.date_range("2024-01-01", periods=10, freq="min", tz="UTC"))
+        df = pd.DataFrame(
+            {
+                "price_c": [50.0] * 10,
+                "volume": [100] * 10,
+                "pct_return": [0.01] * 10,
+                "spread_pct": [0.05, 0.05, 0.05, 0.05, 0.05, 0.20, 0.20, 0.20, 0.05, 0.05],
+            },
+            index=pd.date_range("2024-01-01", periods=10, freq="min", tz="UTC"),
+        )
 
         result = extractor.extract(df)
 
@@ -450,7 +465,15 @@ class TestMicrostructureRegimeFeatures:
 
         result = extractor.extract(df)
 
-        valid_names = ["frozen", "thin", "baseline", "active_info", "volatility_burst", "resolution_drift", "unknown"]
+        valid_names = [
+            "frozen",
+            "thin",
+            "baseline",
+            "active_info",
+            "volatility_burst",
+            "resolution_drift",
+            "unknown",
+        ]
         state_names = result["microstructure_state_name"].dropna().unique()
         for name in state_names:
             assert name in valid_names

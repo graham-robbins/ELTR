@@ -17,6 +17,7 @@ import yaml
 @dataclass
 class DataConfig:
     """Data source configuration."""
+
     base_path: str = "data/kalshi/kalshi_data_pull_v2"
     csv_output: str = "csv_output"
     metadata_file: str = "metadata.csv"
@@ -38,6 +39,7 @@ class DataConfig:
 @dataclass
 class OutputConfig:
     """Output directory configuration."""
+
     base_path: str = "output"
     figures: str = "figures"
     tables: str = "tables"
@@ -55,6 +57,7 @@ class OutputConfig:
 @dataclass
 class CleaningConfig:
     """Data cleaning parameters."""
+
     min_observations: int = 50
     winsorize_limits: tuple[float, float] = (0.01, 0.01)
     max_spread_pct: float = 0.50
@@ -69,27 +72,34 @@ class CleaningConfig:
         if self.min_observations < 0:
             raise ValueError(f"min_observations must be non-negative, got {self.min_observations}")
         if not (0 <= self.winsorize_limits[0] <= 0.5 and 0 <= self.winsorize_limits[1] <= 0.5):
-            raise ValueError(f"winsorize_limits must be between 0 and 0.5, got {self.winsorize_limits}")
+            raise ValueError(
+                f"winsorize_limits must be between 0 and 0.5, got {self.winsorize_limits}"
+            )
         if not (0 < self.max_spread_pct <= 1):
             raise ValueError(f"max_spread_pct must be between 0 and 1, got {self.max_spread_pct}")
         if self.min_price < 0:
             raise ValueError(f"min_price must be non-negative, got {self.min_price}")
         if self.max_price <= self.min_price:
-            raise ValueError(f"max_price ({self.max_price}) must be greater than min_price ({self.min_price})")
+            raise ValueError(
+                f"max_price ({self.max_price}) must be greater than min_price ({self.min_price})"
+            )
         if self.max_gap_minutes <= 0:
             raise ValueError(f"max_gap_minutes must be positive, got {self.max_gap_minutes}")
         valid_methods = {"forward_fill", "backward_fill", "linear", "midpoint", "drop"}
         # Normalize to lowercase and validate
         normalized_method = self.imputation_method.lower()
         if normalized_method not in valid_methods:
-            raise ValueError(f"imputation_method must be one of {valid_methods}, got {self.imputation_method}")
+            raise ValueError(
+                f"imputation_method must be one of {valid_methods}, got {self.imputation_method}"
+            )
         # Store the normalized value for consistent usage
-        object.__setattr__(self, 'imputation_method', normalized_method)
+        object.__setattr__(self, "imputation_method", normalized_method)
 
 
 @dataclass
 class RollingWindowConfig:
     """Rolling window parameters."""
+
     short: int = 5
     medium: int = 15
     long: int = 60
@@ -112,6 +122,7 @@ class RollingWindowConfig:
 @dataclass
 class VolatilityConfig:
     """Volatility calculation parameters."""
+
     min_periods: int = 3
     annualization_factor: int = 525600
 
@@ -119,18 +130,21 @@ class VolatilityConfig:
 @dataclass
 class LiquidityConfig:
     """Liquidity metric parameters."""
+
     volume_ma_window: int = 20
 
 
 @dataclass
 class SpreadConfig:
     """Spread calculation parameters."""
+
     basis_points: bool = True
 
 
 @dataclass
 class FeatureConfig:
     """Feature engineering configuration."""
+
     rolling_windows: RollingWindowConfig = field(default_factory=RollingWindowConfig)
     volatility: VolatilityConfig = field(default_factory=VolatilityConfig)
     liquidity: LiquidityConfig = field(default_factory=LiquidityConfig)
@@ -140,6 +154,7 @@ class FeatureConfig:
 @dataclass
 class NormalizationConfig:
     """Amplitude normalization settings for cross-contract analysis."""
+
     spread: str = "zscore"
     volume: str = "percentile"
     depth: str = "minmax"
@@ -151,6 +166,7 @@ class NormalizationConfig:
 @dataclass
 class TimeBinningConfig:
     """Time binning configuration for cross-contract plots."""
+
     mode: str = "lifecycle"
     n_bins: int = 50
     event_window_hours_pre: int = 24
@@ -164,18 +180,23 @@ class TimeBinningConfig:
         if normalized_mode not in valid_modes:
             raise ValueError(f"mode must be one of {valid_modes}, got {self.mode}")
         # Store the normalized value for consistent usage
-        object.__setattr__(self, 'mode', normalized_mode)
+        object.__setattr__(self, "mode", normalized_mode)
         if self.n_bins <= 0:
             raise ValueError(f"n_bins must be positive, got {self.n_bins}")
         if self.event_window_hours_pre <= 0:
-            raise ValueError(f"event_window_hours_pre must be positive, got {self.event_window_hours_pre}")
+            raise ValueError(
+                f"event_window_hours_pre must be positive, got {self.event_window_hours_pre}"
+            )
         if self.event_window_hours_post <= 0:
-            raise ValueError(f"event_window_hours_post must be positive, got {self.event_window_hours_post}")
+            raise ValueError(
+                f"event_window_hours_post must be positive, got {self.event_window_hours_post}"
+            )
 
 
 @dataclass
 class EventAlignmentConfig:
     """Event alignment parameters."""
+
     interpolation_grid_minutes: int = 1
     grid_hours_pre: int = 24
     grid_hours_post: int = 4
@@ -183,12 +204,15 @@ class EventAlignmentConfig:
     def __post_init__(self):
         """Validate alignment parameters."""
         if self.interpolation_grid_minutes <= 0:
-            raise ValueError(f"interpolation_grid_minutes must be positive, got {self.interpolation_grid_minutes}")
+            raise ValueError(
+                f"interpolation_grid_minutes must be positive, got {self.interpolation_grid_minutes}"
+            )
 
 
 @dataclass
 class SurgeDetectionConfig:
     """Surge detection parameters."""
+
     volume_threshold: float = 2.0
     volatility_threshold: float = 2.0
     lookback_window: int = 30
@@ -198,7 +222,9 @@ class SurgeDetectionConfig:
         if self.volume_threshold <= 0:
             raise ValueError(f"volume_threshold must be positive, got {self.volume_threshold}")
         if self.volatility_threshold <= 0:
-            raise ValueError(f"volatility_threshold must be positive, got {self.volatility_threshold}")
+            raise ValueError(
+                f"volatility_threshold must be positive, got {self.volatility_threshold}"
+            )
         if self.lookback_window <= 0:
             raise ValueError(f"lookback_window must be positive, got {self.lookback_window}")
 
@@ -206,6 +232,7 @@ class SurgeDetectionConfig:
 @dataclass
 class RegimeDetectionConfig:
     """Regime detection parameters."""
+
     pregame_hours: int = 24
     halftime_buffer_minutes: int = 15
 
@@ -213,6 +240,7 @@ class RegimeDetectionConfig:
 @dataclass
 class RegimeClassificationConfig:
     """Microstructure regime classification thresholds."""
+
     frozen_volume_threshold: float = 0.1
     thin_spread_threshold: float = 0.15
     active_volume_zscore: float = 1.5
@@ -221,21 +249,27 @@ class RegimeClassificationConfig:
     resolution_lifecycle_threshold: float = 0.90  # Section 3.2, Eq. 13: ℓ* threshold
     resolution_spread_threshold: float = 0.05  # Section 3.2, Eq. 13: 5th percentile for spreads
     resolution_volume_quantile: float = 0.25  # Section 3.2, Eq. 13: 25th percentile for volume
-    resolution_volatility_quantile: float = 0.25  # Section 3.2, Eq. 13: 25th percentile for volatility
+    resolution_volatility_quantile: float = (
+        0.25  # Section 3.2, Eq. 13: 25th percentile for volatility
+    )
 
 
 @dataclass
 class MicrostructureConfig:
     """Microstructure analysis configuration."""
+
     event_alignment: EventAlignmentConfig = field(default_factory=EventAlignmentConfig)
     surge_detection: SurgeDetectionConfig = field(default_factory=SurgeDetectionConfig)
     regime_detection: RegimeDetectionConfig = field(default_factory=RegimeDetectionConfig)
-    regime_classification: RegimeClassificationConfig = field(default_factory=RegimeClassificationConfig)
+    regime_classification: RegimeClassificationConfig = field(
+        default_factory=RegimeClassificationConfig
+    )
 
 
 @dataclass
 class FigsizeConfig:
     """Figure size configuration."""
+
     single: tuple[int, int] = (12, 6)
     quad: tuple[int, int] = (14, 10)
     heatmap: tuple[int, int] = (16, 12)
@@ -244,17 +278,20 @@ class FigsizeConfig:
 @dataclass
 class PlotConfig:
     """Plotting configuration."""
+
     style: str = "seaborn-v0_8-whitegrid"
     figsize: FigsizeConfig = field(default_factory=FigsizeConfig)
     dpi: int = 150
     colormap: str = "RdYlGn"
-    category_colors: dict[str, str] = field(default_factory=lambda: {
-        "Sports": "#1f77b4",
-        "Politics": "#ff7f0e",
-        "Economics": "#2ca02c",
-        "Weather": "#d62728",
-        "Culture": "#9467bd",
-    })
+    category_colors: dict[str, str] = field(
+        default_factory=lambda: {
+            "Sports": "#1f77b4",
+            "Politics": "#ff7f0e",
+            "Economics": "#2ca02c",
+            "Weather": "#d62728",
+            "Culture": "#9467bd",
+        }
+    )
     save_format: str = "png"
     transparent: bool = False
 
@@ -262,6 +299,7 @@ class PlotConfig:
 @dataclass
 class TimezoneConfig:
     """Timezone configuration."""
+
     input: str = "UTC"
     output: str = "America/New_York"
 
@@ -269,6 +307,7 @@ class TimezoneConfig:
 @dataclass
 class LoggingConfig:
     """Logging configuration."""
+
     level: str = "INFO"
     format: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     file: str = "logs/eltr.log"
@@ -277,6 +316,7 @@ class LoggingConfig:
 @dataclass
 class PipelineConfig:
     """Pipeline execution configuration."""
+
     parallel_workers: int = 4
 
 
@@ -285,11 +325,12 @@ class ELTRConfig:
     """
     Top-level configuration; one field per section of config/default.yaml.
     """
+
     data: DataConfig = field(default_factory=DataConfig)
     output: OutputConfig = field(default_factory=OutputConfig)
-    categories: list[str] = field(default_factory=lambda: [
-        "Sports", "Politics", "Economics", "Weather", "Culture"
-    ])
+    categories: list[str] = field(
+        default_factory=lambda: ["Sports", "Politics", "Economics", "Weather", "Culture"]
+    )
     cleaning: CleaningConfig = field(default_factory=CleaningConfig)
     features: FeatureConfig = field(default_factory=FeatureConfig)
     normalization: NormalizationConfig = field(default_factory=NormalizationConfig)
@@ -393,7 +434,9 @@ def load_config(config_path: str | Path | None = None) -> ELTRConfig:
             event_alignment=EventAlignmentConfig(**micro.get("event_alignment", {})),
             surge_detection=SurgeDetectionConfig(**micro.get("surge_detection", {})),
             regime_detection=RegimeDetectionConfig(**micro.get("regime_detection", {})),
-            regime_classification=RegimeClassificationConfig(**micro.get("regime_classification", {})),
+            regime_classification=RegimeClassificationConfig(
+                **micro.get("regime_classification", {})
+            ),
         )
 
     if "plots" in raw_config:

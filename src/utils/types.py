@@ -24,6 +24,7 @@ Timestamp: TypeAlias = pd.Timestamp
 
 class MarketStatus(Enum):
     """Market lifecycle status."""
+
     OPEN = auto()
     CLOSED = auto()
     SETTLED = auto()
@@ -44,6 +45,7 @@ class MarketStatus(Enum):
 
 class EventRegime(Enum):
     """Event-relative time regime classification."""
+
     PRE_EVENT = auto()
     PREGAME = auto()
     IN_GAME = auto()
@@ -55,6 +57,7 @@ class EventRegime(Enum):
 
 class DataFrequency(Enum):
     """Data sampling frequency."""
+
     SECOND = auto()
     MINUTE = auto()
     HOUR = auto()
@@ -64,6 +67,7 @@ class DataFrequency(Enum):
 @dataclass
 class OHLCV:
     """OHLCV bar representation."""
+
     open: float | None
     high: float | None
     low: float | None
@@ -86,6 +90,7 @@ class OHLCV:
 @dataclass
 class BidAsk:
     """Bid-ask quote representation."""
+
     bid: float | None
     ask: float | None
 
@@ -116,6 +121,7 @@ class BidAsk:
 @dataclass
 class ContractMetadata:
     """Contract-level metadata."""
+
     contract_id: ContractID
     category: Category
     event_ticker: str
@@ -153,6 +159,7 @@ class ContractTimeseries:
 
     Holds both raw DataFrame and metadata for a single contract.
     """
+
     contract_id: ContractID
     category: Category
     data: pd.DataFrame
@@ -188,6 +195,7 @@ class MarketDataset:
 
     Primary data structure for pipeline operations.
     """
+
     contracts: dict[ContractID, ContractTimeseries] = field(default_factory=dict)
     metadata: pd.DataFrame | None = None
 
@@ -250,6 +258,7 @@ class MarketDataset:
 @dataclass
 class AnalyticsResult:
     """Container for analytics output."""
+
     name: str
     contract_id: ContractID | None
     category: Category | None

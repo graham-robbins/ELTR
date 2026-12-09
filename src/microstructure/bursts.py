@@ -36,6 +36,7 @@ class SurgeEvent:
     Magnitude is the z-score value. Baseline is the rolling mean at
     the time of detection.
     """
+
     contract_id: str
     timestamp: pd.Timestamp
     surge_type: str  # "volume" or "volatility"
@@ -90,13 +91,15 @@ def detect_volume_surges(
     surges = []
 
     for idx in df.index[surge_mask]:
-        surges.append(SurgeEvent(
-            contract_id=contract_id,
-            timestamp=idx,
-            surge_type="volume",
-            magnitude=float(zscore.loc[idx]),
-            baseline=float(rolling_mean.loc[idx]),
-        ))
+        surges.append(
+            SurgeEvent(
+                contract_id=contract_id,
+                timestamp=idx,
+                surge_type="volume",
+                magnitude=float(zscore.loc[idx]),
+                baseline=float(rolling_mean.loc[idx]),
+            )
+        )
 
     return surges
 
@@ -154,12 +157,14 @@ def detect_volatility_surges(
     for idx in df.index[surge_mask]:
         if pd.isna(zscore.loc[idx]):
             continue
-        surges.append(SurgeEvent(
-            contract_id=contract_id,
-            timestamp=idx,
-            surge_type="volatility",
-            magnitude=float(zscore.loc[idx]),
-            baseline=float(rolling_mean.loc[idx]),
-        ))
+        surges.append(
+            SurgeEvent(
+                contract_id=contract_id,
+                timestamp=idx,
+                surge_type="volatility",
+                magnitude=float(zscore.loc[idx]),
+                baseline=float(rolling_mean.loc[idx]),
+            )
+        )
 
     return surges

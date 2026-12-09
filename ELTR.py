@@ -254,18 +254,19 @@ class BatchedResearchPipeline:
 
         # Apply max_contracts limit
         if self.max_contracts is not None:
-            contract_ids = contract_ids[:self.max_contracts]
+            contract_ids = contract_ids[: self.max_contracts]
             self.logger.info(f"Limited to {len(contract_ids)} contracts (--max-contracts)")
 
         # Create batches
         n_contracts = len(contract_ids)
         batches = [
-            contract_ids[i:i + self.batch_size]
-            for i in range(0, n_contracts, self.batch_size)
+            contract_ids[i : i + self.batch_size] for i in range(0, n_contracts, self.batch_size)
         ]
         n_batches = len(batches)
 
-        self.logger.info(f"Processing {n_contracts} contracts in {n_batches} batches (size={self.batch_size})")
+        self.logger.info(
+            f"Processing {n_contracts} contracts in {n_batches} batches (size={self.batch_size})"
+        )
 
         # Accumulators for aggregated results
         all_microstructure_summaries = []
@@ -277,7 +278,9 @@ class BatchedResearchPipeline:
         # STAGE 3-5: Process each batch
         for batch_idx, batch_contract_ids in enumerate(batches):
             batch_num = batch_idx + 1
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Processing {len(batch_contract_ids)} contracts...")
+            self.logger.info(
+                f"[BATCH {batch_num}/{n_batches}] Processing {len(batch_contract_ids)} contracts..."
+            )
 
             # Create batch dataset
             batch_dataset = MarketDataset(metadata=cleaned_dataset.metadata.copy())
@@ -380,15 +383,17 @@ class BatchedResearchPipeline:
         if "cleaning_stats" in self.results:
             stats_records = []
             for contract_id, stats in self.results["cleaning_stats"].items():
-                stats_records.append({
-                    "contract_id": contract_id,
-                    "original_rows": stats.original_rows,
-                    "final_rows": stats.final_rows,
-                    "rows_removed": stats.rows_removed,
-                    "removal_pct": stats.removal_pct,
-                    "nulls_imputed": stats.nulls_imputed,
-                    "outliers_winsorized": stats.outliers_winsorized,
-                })
+                stats_records.append(
+                    {
+                        "contract_id": contract_id,
+                        "original_rows": stats.original_rows,
+                        "final_rows": stats.final_rows,
+                        "rows_removed": stats.rows_removed,
+                        "removal_pct": stats.removal_pct,
+                        "nulls_imputed": stats.nulls_imputed,
+                        "outliers_winsorized": stats.outliers_winsorized,
+                    }
+                )
             if stats_records:
                 stats_path = tables_dir / "cleaning_stats.csv"
                 pd.DataFrame(stats_records).to_csv(stats_path, index=False)

@@ -61,7 +61,13 @@ def figure_1(binned: pd.DataFrame, path: Path) -> None:
     panels = [
         ("spread_median", "Median spread (cents)", "(A) Bid-Ask Spread", "#2C3E50", None),
         ("volume_p75", "Volume, p75 (contracts)", "(B) Volume", "#27AE60", 1.0),
-        ("rolling_volatility_p75", r"Volatility $\hat{\sigma}$, p75", "(C) Volatility", "#8B4513", 1e-4),
+        (
+            "rolling_volatility_p75",
+            r"Volatility $\hat{\sigma}$, p75",
+            "(C) Volatility",
+            "#8B4513",
+            1e-4,
+        ),
     ]
     fig, axes = plt.subplots(3, 1, figsize=(7, 7.5), sharex=True)
     for ax, (col, ylabel, title, color, linthresh) in zip(axes, panels, strict=True):
@@ -108,7 +114,11 @@ def figure_2(state_counts: pd.DataFrame, path: Path) -> None:
 
 def figure_3(transitions: pd.DataFrame, path: Path) -> None:
     """Row-normalized pooled transition matrix."""
-    matrix = transitions[transitions["category"] == "All"].drop(columns="category").set_index("from_state")
+    matrix = (
+        transitions[transitions["category"] == "All"]
+        .drop(columns="category")
+        .set_index("from_state")
+    )
     labels = [STATES[s][0] for s in matrix.index]
     values = matrix.to_numpy()
 
@@ -117,8 +127,12 @@ def figure_3(transitions: pd.DataFrame, path: Path) -> None:
     for i in range(values.shape[0]):
         for j in range(values.shape[1]):
             ax.text(
-                j, i, f"{values[i, j]:.2f}",
-                ha="center", va="center", fontsize=10,
+                j,
+                i,
+                f"{values[i, j]:.2f}",
+                ha="center",
+                va="center",
+                fontsize=10,
                 color="white" if values[i, j] > 0.5 else "black",
                 fontweight="bold" if i == j else "normal",
             )
@@ -136,7 +150,10 @@ def figure_4(contracts: pd.DataFrame, path: Path) -> None:
     """Distribution of normalized regime entropy, pooled and by category."""
     entropy = contracts["regime_entropy"].dropna()
     order = (
-        contracts.groupby("category")["regime_entropy"].median().sort_values(ascending=False).index.tolist()
+        contracts.groupby("category")["regime_entropy"]
+        .median()
+        .sort_values(ascending=False)
+        .index.tolist()
     )
 
     fig, (ax_a, ax_b) = plt.subplots(1, 2, figsize=(14, 5.5))
@@ -145,7 +162,9 @@ def figure_4(contracts: pd.DataFrame, path: Path) -> None:
     weights = np.full(len(entropy), 1 / len(entropy))
     ax_a.hist(entropy, bins=bins, weights=weights, color="#B0B0B0", edgecolor="white")
     grid = np.linspace(0, 1, 400)
-    ax_a.plot(grid, gaussian_kde(entropy)(grid) * (bins[1] - bins[0]), color="#333333", linewidth=1.8)
+    ax_a.plot(
+        grid, gaussian_kde(entropy)(grid) * (bins[1] - bins[0]), color="#333333", linewidth=1.8
+    )
     ax_a.set_xlim(0, 1)
     ax_a.set_xlabel("Normalized Regime Entropy", fontsize=12)
     ax_a.set_ylabel("Fraction of Contracts", fontsize=12)
@@ -161,8 +180,11 @@ def figure_4(contracts: pd.DataFrame, path: Path) -> None:
     for i, (values, category) in enumerate(zip(data, order, strict=True), start=1):
         ax_b.hlines(values.median(), i - 0.15, i + 0.15, color="#111111", linewidth=2.5)
         ax_b.scatter(
-            i + rng.uniform(-0.12, 0.12, len(values)), values,
-            s=10, alpha=0.5, color=CATEGORY_COLORS.get(category, "#999999"),
+            i + rng.uniform(-0.12, 0.12, len(values)),
+            values,
+            s=10,
+            alpha=0.5,
+            color=CATEGORY_COLORS.get(category, "#999999"),
         )
     ax_b.set_xticks(range(1, len(order) + 1))
     ax_b.set_xticklabels([f"{c}\nn={len(v)}" for c, v in zip(order, data, strict=True)])
@@ -196,22 +218,34 @@ def table_1(categories: pd.DataFrame, path: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--tables", type=Path, default=Path("output/tables"))
     parser.add_argument("--out", type=Path, default=Path("exhibits"))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    figure_1(pd.read_csv(args.tables / "lifecycle_binned_metrics.csv"),
-             args.out / "F01_lifecycle_spread_volume_volatility.png")
-    figure_2(pd.read_csv(args.tables / "lifecycle_state_counts.csv"),
-             args.out / "F02_state_distribution_over_lifecycle.png")
-    figure_3(pd.read_csv(args.tables / "regime_transitions.csv"),
-             args.out / "F03_regime_transition_matrix.png")
-    figure_4(pd.read_csv(args.tables / "contract_summary_extended.csv"),
-             args.out / "F04_regime_entropy_distribution.png")
-    table_1(pd.read_csv(args.tables / "category_summary_extended.csv"),
-            args.out / "T01_summary_statistics.tex")
+    figure_1(
+        pd.read_csv(args.tables / "lifecycle_binned_metrics.csv"),
+        args.out / "F01_lifecycle_spread_volume_volatility.png",
+    )
+    figure_2(
+        pd.read_csv(args.tables / "lifecycle_state_counts.csv"),
+        args.out / "F02_state_distribution_over_lifecycle.png",
+    )
+    figure_3(
+        pd.read_csv(args.tables / "regime_transitions.csv"),
+        args.out / "F03_regime_transition_matrix.png",
+    )
+    figure_4(
+        pd.read_csv(args.tables / "contract_summary_extended.csv"),
+        args.out / "F04_regime_entropy_distribution.png",
+    )
+    table_1(
+        pd.read_csv(args.tables / "category_summary_extended.csv"),
+        args.out / "T01_summary_statistics.tex",
+    )
 
 
 if __name__ == "__main__":

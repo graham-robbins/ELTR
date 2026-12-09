@@ -23,6 +23,7 @@ logger = get_logger("clean")
 
 class ImputationMethod(Enum):
     """Available imputation strategies."""
+
     FORWARD_FILL = auto()
     BACKWARD_FILL = auto()
     LINEAR = auto()
@@ -49,6 +50,7 @@ class ValidationResult:
 @dataclass
 class CleaningStats:
     """Statistics from cleaning operations."""
+
     original_rows: int
     final_rows: int
     rows_removed: int
@@ -305,9 +307,7 @@ class DataCleaner:
         self.config = config or get_config()
         self.cleaning_config = self.config.cleaning
 
-        imputation_method = ImputationMethod[
-            self.cleaning_config.imputation_method.upper()
-        ]
+        imputation_method = ImputationMethod[self.cleaning_config.imputation_method.upper()]
         self.imputer = Imputer(method=imputation_method)
         self.winsorizer = Winsorizer(limits=self.cleaning_config.winsorize_limits)
 
