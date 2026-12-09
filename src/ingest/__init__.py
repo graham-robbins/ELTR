@@ -8,7 +8,6 @@ from src.ingest.kalshi_loader import (
     MetadataLoader,
     SchemaValidator,
     TimestampParser,
-    load_kalshi_data,
 )
 
 __all__ = [
@@ -17,5 +16,4 @@ __all__ = [
     "MetadataLoader",
     "SchemaValidator",
     "TimestampParser",
-    "load_kalshi_data",
 ]

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import yaml
 
@@ -43,16 +42,10 @@ class OutputConfig:
 
     base_path: str = "output"
     figures: str = "figures"
-    tables: str = "tables"
-    reports: str = "reports"
 
     @property
     def figures_path(self) -> Path:
         return Path(self.base_path) / self.figures
-
-    @property
-    def tables_path(self) -> Path:
-        return Path(self.base_path) / self.tables
 
 
 @dataclass
@@ -61,37 +54,24 @@ class CleaningConfig:
     Data cleaning parameters.
 
     ``min_price`` and ``max_price`` are in cents, the unit of the source files.
-    ``max_spread_pct`` is a fraction, not a percentage.
     """
 
     min_observations: int = 50
-    winsorize_limits: tuple[float, float] = (0.01, 0.01)
-    max_spread_pct: float = 0.50
     min_price: int = 1
     max_price: int = 99
-    max_gap_minutes: int = 60
     imputation_method: str = "forward_fill"
-    drop_zero_volume_only: bool = False
 
     def __post_init__(self):
         """Validate values and lowercase ``imputation_method``."""
         if self.min_observations < 0:
             raise ValueError(f"min_observations must be non-negative, got {self.min_observations}")
-        if not (0 <= self.winsorize_limits[0] <= 0.5 and 0 <= self.winsorize_limits[1] <= 0.5):
-            raise ValueError(
-                f"winsorize_limits must be between 0 and 0.5, got {self.winsorize_limits}"
-            )
-        if not (0 < self.max_spread_pct <= 1):
-            raise ValueError(f"max_spread_pct must be between 0 and 1, got {self.max_spread_pct}")
         if self.min_price < 0:
             raise ValueError(f"min_price must be non-negative, got {self.min_price}")
         if self.max_price <= self.min_price:
             raise ValueError(
                 f"max_price ({self.max_price}) must be greater than min_price ({self.min_price})"
             )
-        if self.max_gap_minutes <= 0:
-            raise ValueError(f"max_gap_minutes must be positive, got {self.max_gap_minutes}")
-        valid_methods = {"forward_fill", "backward_fill", "linear", "midpoint", "drop"}
+        valid_methods = {"forward_fill", "backward_fill", "linear"}
         normalized_method = self.imputation_method.lower()
         if normalized_method not in valid_methods:
             raise ValueError(
@@ -156,63 +136,15 @@ class FeatureConfig:
 
 
 @dataclass
-class NormalizationConfig:
-    """Normalization method per metric for cross-contract comparison."""
-
-    spread: str = "zscore"
-    volume: str = "percentile"
-    depth: str = "minmax"
-    volatility: str = "zscore"
-    price: str = "minmax"
-    default: str = "zscore"
-
-
-@dataclass
 class TimeBinningConfig:
-    """
-    Time binning for cross-contract aggregation.
+    """Number of equal-width lifecycle bins in the exported tables (50 in the paper)."""
 
-    ``n_bins`` is the number of lifecycle bins used in the exported tables (50 in the paper).
-    """
-
-    mode: str = "lifecycle"
     n_bins: int = 50
-    event_window_hours_pre: int = 24
-    event_window_hours_post: int = 4
 
     def __post_init__(self):
-        """Validate values and lowercase ``mode``."""
-        valid_modes = {"lifecycle", "tts", "event_aligned", "calendar"}
-        normalized_mode = self.mode.lower()
-        if normalized_mode not in valid_modes:
-            raise ValueError(f"mode must be one of {valid_modes}, got {self.mode}")
-        object.__setattr__(self, "mode", normalized_mode)
+        """Validate ``n_bins``."""
         if self.n_bins <= 0:
             raise ValueError(f"n_bins must be positive, got {self.n_bins}")
-        if self.event_window_hours_pre <= 0:
-            raise ValueError(
-                f"event_window_hours_pre must be positive, got {self.event_window_hours_pre}"
-            )
-        if self.event_window_hours_post <= 0:
-            raise ValueError(
-                f"event_window_hours_post must be positive, got {self.event_window_hours_post}"
-            )
-
-
-@dataclass
-class EventAlignmentConfig:
-    """Event alignment parameters."""
-
-    interpolation_grid_minutes: int = 1
-    grid_hours_pre: int = 24
-    grid_hours_post: int = 4
-
-    def __post_init__(self):
-        """Validate alignment parameters."""
-        if self.interpolation_grid_minutes <= 0:
-            raise ValueError(
-                f"interpolation_grid_minutes must be positive, got {self.interpolation_grid_minutes}"
-            )
 
 
 @dataclass
@@ -236,14 +168,6 @@ class SurgeDetectionConfig:
 
 
 @dataclass
-class RegimeDetectionConfig:
-    """Pre-game window and halftime buffer for `EventRegime`, not the six microstructure states."""
-
-    pregame_hours: int = 24
-    halftime_buffer_minutes: int = 15
-
-
-@dataclass
 class RegimeClassificationConfig:
     """
     Thresholds for the six microstructure states (Section 3.2).
@@ -252,9 +176,8 @@ class RegimeClassificationConfig:
     -----
     The three Resolution Drift quantile levels apply per contract to its
     minutes with positive volume. s̃* is the larger of the spread quantile and
-    0.05. That 0.05 floor and the rolling window W = 20 are not set here: they
-    are hard-coded in `compute_microstructure_regime` and
-    `MicrostructureRegimeFeatures`.
+    0.05. That 0.05 floor and the rolling window W = 20 are fixed in
+    `compute_microstructure_regime`.
     """
 
     frozen_volume_threshold: float = 0.1  # θ_F, Eq. 8
@@ -263,7 +186,7 @@ class RegimeClassificationConfig:
     burst_volatility_k: float = 2.5  # κ, Eq. 12
     burst_volume_multiplier: float = 1.5  # λ, Eq. 12
     resolution_lifecycle_threshold: float = 0.90  # ℓ*, Eq. 13
-    resolution_spread_threshold: float = 0.05  # quantile level for s̃*, Eq. 13
+    resolution_spread_quantile: float = 0.05  # quantile level for s̃*, Eq. 13
     resolution_volume_quantile: float = 0.25  # quantile level for v*, Eq. 13
     resolution_volatility_quantile: float = 0.25  # quantile level for σ*, Eq. 13
 
@@ -272,9 +195,7 @@ class RegimeClassificationConfig:
 class MicrostructureConfig:
     """Microstructure analysis configuration."""
 
-    event_alignment: EventAlignmentConfig = field(default_factory=EventAlignmentConfig)
     surge_detection: SurgeDetectionConfig = field(default_factory=SurgeDetectionConfig)
-    regime_detection: RegimeDetectionConfig = field(default_factory=RegimeDetectionConfig)
     regime_classification: RegimeClassificationConfig = field(
         default_factory=RegimeClassificationConfig
     )
@@ -286,7 +207,6 @@ class FigsizeConfig:
 
     single: tuple[int, int] = (12, 6)
     quad: tuple[int, int] = (14, 10)
-    heatmap: tuple[int, int] = (16, 12)
 
 
 @dataclass
@@ -296,7 +216,6 @@ class PlotConfig:
     style: str = "seaborn-v0_8-whitegrid"
     figsize: FigsizeConfig = field(default_factory=FigsizeConfig)
     dpi: int = 150
-    colormap: str = "RdYlGn"
     category_colors: dict[str, str] = field(
         default_factory=lambda: {
             "Sports": "#1f77b4",
@@ -308,14 +227,6 @@ class PlotConfig:
     )
     save_format: str = "png"
     transparent: bool = False
-
-
-@dataclass
-class TimezoneConfig:
-    """Timezone settings; `TimestampParser` ignores both and stores timestamps in UTC."""
-
-    input: str = "UTC"
-    output: str = "America/New_York"
 
 
 @dataclass
@@ -345,36 +256,11 @@ class ELTRConfig:
     )
     cleaning: CleaningConfig = field(default_factory=CleaningConfig)
     features: FeatureConfig = field(default_factory=FeatureConfig)
-    normalization: NormalizationConfig = field(default_factory=NormalizationConfig)
     time_binning: TimeBinningConfig = field(default_factory=TimeBinningConfig)
     microstructure: MicrostructureConfig = field(default_factory=MicrostructureConfig)
     plots: PlotConfig = field(default_factory=PlotConfig)
-    timezone: TimezoneConfig = field(default_factory=TimezoneConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
-
-
-def _parse_nested_config(data: dict[str, Any], config_class: type) -> Any:
-    """Build ``config_class`` from ``data``, recursing into nested dataclass fields."""
-    if not isinstance(data, dict):
-        return data
-
-    field_types = {f.name: f.type for f in config_class.__dataclass_fields__.values()}
-    parsed = {}
-
-    for key, value in data.items():
-        if key in field_types:
-            field_type = field_types[key]
-            if isinstance(value, dict) and hasattr(field_type, "__dataclass_fields__"):
-                parsed[key] = _parse_nested_config(value, field_type)
-            elif isinstance(value, list) and key == "winsorize_limits":
-                parsed[key] = tuple(value)
-            elif isinstance(value, list) and key in ("single", "quad", "heatmap"):
-                parsed[key] = tuple(value)
-            else:
-                parsed[key] = value
-
-    return config_class(**parsed)
 
 
 def load_config(config_path: str | Path | None = None) -> ELTRConfig:
@@ -426,10 +312,7 @@ def load_config(config_path: str | Path | None = None) -> ELTRConfig:
         config.categories = raw_config["categories"]
 
     if "cleaning" in raw_config:
-        cleaning_data = raw_config["cleaning"]
-        if "winsorize_limits" in cleaning_data:
-            cleaning_data["winsorize_limits"] = tuple(cleaning_data["winsorize_limits"])
-        config.cleaning = CleaningConfig(**cleaning_data)
+        config.cleaning = CleaningConfig(**raw_config["cleaning"])
 
     if "features" in raw_config:
         feat = raw_config["features"]
@@ -440,18 +323,13 @@ def load_config(config_path: str | Path | None = None) -> ELTRConfig:
             spread=SpreadConfig(**feat.get("spread", {})),
         )
 
-    if "normalization" in raw_config:
-        config.normalization = NormalizationConfig(**raw_config["normalization"])
-
     if "time_binning" in raw_config:
         config.time_binning = TimeBinningConfig(**raw_config["time_binning"])
 
     if "microstructure" in raw_config:
         micro = raw_config["microstructure"]
         config.microstructure = MicrostructureConfig(
-            event_alignment=EventAlignmentConfig(**micro.get("event_alignment", {})),
             surge_detection=SurgeDetectionConfig(**micro.get("surge_detection", {})),
-            regime_detection=RegimeDetectionConfig(**micro.get("regime_detection", {})),
             regime_classification=RegimeClassificationConfig(
                 **micro.get("regime_classification", {})
             ),
@@ -463,12 +341,8 @@ def load_config(config_path: str | Path | None = None) -> ELTRConfig:
         figsize = FigsizeConfig(
             single=tuple(figsize_data.get("single", [12, 6])),
             quad=tuple(figsize_data.get("quad", [14, 10])),
-            heatmap=tuple(figsize_data.get("heatmap", [16, 12])),
         )
         config.plots = PlotConfig(figsize=figsize, **plot_data)
-
-    if "timezone" in raw_config:
-        config.timezone = TimezoneConfig(**raw_config["timezone"])
 
     if "logging" in raw_config:
         config.logging = LoggingConfig(**raw_config["logging"])

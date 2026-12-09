@@ -1,12 +1,12 @@
 """
 Per-minute features for contract timeseries: returns, volatility, volume,
-spread, bid and ask ranges, calendar and event-time regimes, lifecycle
-position and microstructure state.
+spread, bid and ask ranges, lifecycle position and microstructure state.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import asdict
 from datetime import datetime
 
 import numpy as np
@@ -29,15 +29,13 @@ from src.utils.time_binning import (
 )
 from src.utils.types import (
     ContractTimeseries,
-    EventRegime,
     MarketDataset,
 )
 
 logger = get_logger("features")
 
 
-# MicrostructureState is defined in src.microstructure.regimes and re-exported here.
-__all__ = ["MicrostructureState", "FeatureExtractor", "FeatureEngineer", "engineer_features"]
+__all__ = ["MicrostructureState", "FeatureExtractor", "FeatureEngineer"]
 
 
 class FeatureExtractor(ABC):
@@ -421,115 +419,6 @@ class DepthFeatures(FeatureExtractor):
         return None
 
 
-class RegimeFeatures(FeatureExtractor):
-    """
-    Calendar and event-time features.
-
-    Adds hour_of_day, day_of_week, is_weekend, is_market_hours,
-    session_start and session_end from the index and, when `event_time` is
-    given, minutes_to_event and regime, an EventRegime value: PREGAME,
-    IN_GAME for the 180 minutes after the event, POST_EVENT after that and
-    UNKNOWN before the pregame window.
-
-    Parameters
-    ----------
-    pregame_hours : int, default 24
-        Hours before `event_time` labelled PREGAME.
-    halftime_buffer_minutes : int, default 15
-        Not used.
-    event_time : datetime | None
-        Event start; a naive time is taken as UTC.
-    """
-
-    def __init__(
-        self,
-        pregame_hours: int = 24,
-        halftime_buffer_minutes: int = 15,
-        event_time: datetime | None = None,
-    ):
-        self.pregame_hours = pregame_hours
-        self.halftime_buffer_minutes = halftime_buffer_minutes
-        self.event_time = event_time
-
-    @property
-    def name(self) -> str:
-        return "regime"
-
-    def extract(self, df: pd.DataFrame) -> pd.DataFrame:
-        """
-        Extract regime features.
-
-        Parameters
-        ----------
-        df : pd.DataFrame
-            DataFrame with a DatetimeIndex.
-
-        Returns
-        -------
-        pd.DataFrame
-            Copy of `df` with calendar and event-time features added.
-        """
-        df = df.copy()
-
-        df["hour_of_day"] = df.index.hour
-        df["day_of_week"] = df.index.day_of_week
-        df["is_weekend"] = df["day_of_week"].isin([5, 6]).astype(int)
-
-        df["is_market_hours"] = self._is_market_hours(df.index)
-
-        if self.event_time is not None:
-            df["minutes_to_event"] = self._compute_minutes_to_event(df.index, self.event_time)
-            df["regime"] = self._classify_regime(df)
-
-        df["session_start"] = self._is_session_start(df.index)
-        df["session_end"] = self._is_session_end(df.index)
-
-        return df
-
-    def _is_market_hours(self, index: pd.DatetimeIndex) -> pd.Series:
-        """Return 1 where the index hour is 9 to 15, else 0, in the index timezone."""
-        hours = index.hour
-        return ((hours >= 9) & (hours < 16)).astype(int)
-
-    def _compute_minutes_to_event(self, index: pd.DatetimeIndex, event_time: datetime) -> pd.Series:
-        """Compute minutes from each timestamp to the event, positive before it."""
-        event_ts = pd.Timestamp(event_time)
-        if event_ts.tzinfo is None:
-            event_ts = event_ts.tz_localize("UTC")
-
-        deltas = (event_ts - index).total_seconds() / 60
-        return pd.Series(deltas, index=index)
-
-    def _classify_regime(self, df: pd.DataFrame) -> pd.Series:
-        """Assign an EventRegime value from minutes_to_event."""
-        regimes = pd.Series(EventRegime.UNKNOWN.value, index=df.index)
-
-        if "minutes_to_event" not in df.columns:
-            return regimes
-
-        mtoe = df["minutes_to_event"]
-
-        pregame_mask = (mtoe > 0) & (mtoe <= self.pregame_hours * 60)
-        ingame_mask = (mtoe <= 0) & (mtoe > -180)
-        post_mask = mtoe <= -180
-
-        regimes[pregame_mask] = EventRegime.PREGAME.value
-        regimes[ingame_mask] = EventRegime.IN_GAME.value
-        regimes[post_mask] = EventRegime.POST_EVENT.value
-
-        return regimes
-
-    def _is_session_start(self, index: pd.DatetimeIndex) -> pd.Series:
-        """Flag 09:00 to 09:04 in the index timezone."""
-        hour_minute = index.hour * 60 + index.minute
-        return (hour_minute >= 9 * 60) & (hour_minute < 9 * 60 + 5)
-
-    def _is_session_end(self, index: pd.DatetimeIndex) -> pd.Series:
-        """Flag 15:55 to 15:59 in the index timezone."""
-        hour_minute = index.hour * 60 + index.minute
-        return (hour_minute >= 16 * 60 - 5) & (hour_minute < 16 * 60)
-
-
 class LifecycleFeatures(FeatureExtractor):
     """
     Lifecycle position (Section 2.3).
@@ -540,20 +429,17 @@ class LifecycleFeatures(FeatureExtractor):
 
     Parameters
     ----------
-    listing_time, settlement_time, event_time : datetime | None
-        Passed to compute_lifecycle_features, which uses `event_time` as the
-        settlement time when `settlement_time` is None.
+    listing_time, settlement_time : datetime | None
+        t_list and t_res, passed to compute_lifecycle_features.
     """
 
     def __init__(
         self,
         listing_time: datetime | None = None,
         settlement_time: datetime | None = None,
-        event_time: datetime | None = None,
     ):
         self.listing_time = listing_time
         self.settlement_time = settlement_time
-        self.event_time = event_time
 
     @property
     def name(self) -> str:
@@ -579,54 +465,25 @@ class LifecycleFeatures(FeatureExtractor):
         """
         listing = self.listing_time
         settlement = self.settlement_time
-        event = self.event_time
-
         if isinstance(listing, datetime):
             listing = pd.Timestamp(listing)
         if isinstance(settlement, datetime):
             settlement = pd.Timestamp(settlement)
-        if isinstance(event, datetime):
-            event = pd.Timestamp(event)
 
-        return _compute_lifecycle_features(
-            df,
-            listing_time=listing,
-            settlement_time=settlement,
-            event_time=event,
-        )
+        return _compute_lifecycle_features(df, listing_time=listing, settlement_time=settlement)
 
 
 class MicrostructureRegimeFeatures(FeatureExtractor):
     """
     Microstructure state of each observation (Section 3.2).
 
-    Wraps src.microstructure.regimes.compute_microstructure_regime, which
-    documents the parameters.
+    Keyword arguments are passed to
+    src.microstructure.regimes.compute_microstructure_regime, which documents
+    them; omitted thresholds take its defaults, the paper's baseline values.
     """
 
-    def __init__(
-        self,
-        frozen_volume_threshold: float = 0.1,
-        thin_spread_threshold: float = 0.15,
-        active_volume_zscore: float = 1.5,
-        burst_volatility_k: float = 2.5,
-        burst_volume_multiplier: float = 1.5,
-        resolution_lifecycle_threshold: float = 0.90,
-        resolution_spread_threshold: float = 0.05,
-        resolution_volume_quantile: float = 0.25,
-        resolution_volatility_quantile: float = 0.25,
-        rolling_window: int = 20,
-    ):
-        self.frozen_volume_threshold = frozen_volume_threshold
-        self.thin_spread_threshold = thin_spread_threshold
-        self.active_volume_zscore = active_volume_zscore
-        self.burst_volatility_k = burst_volatility_k
-        self.burst_volume_multiplier = burst_volume_multiplier
-        self.resolution_lifecycle_threshold = resolution_lifecycle_threshold
-        self.resolution_spread_threshold = resolution_spread_threshold
-        self.resolution_volume_quantile = resolution_volume_quantile
-        self.resolution_volatility_quantile = resolution_volatility_quantile
-        self.rolling_window = rolling_window
+    def __init__(self, **thresholds: float):
+        self.thresholds = thresholds
 
     @property
     def name(self) -> str:
@@ -646,19 +503,7 @@ class MicrostructureRegimeFeatures(FeatureExtractor):
         pd.DataFrame
             Output of compute_microstructure_regime.
         """
-        return _compute_microstructure_regime(
-            df,
-            frozen_volume_threshold=self.frozen_volume_threshold,
-            thin_spread_threshold=self.thin_spread_threshold,
-            active_volume_zscore=self.active_volume_zscore,
-            burst_volatility_k=self.burst_volatility_k,
-            burst_volume_multiplier=self.burst_volume_multiplier,
-            resolution_lifecycle_threshold=self.resolution_lifecycle_threshold,
-            resolution_spread_threshold=self.resolution_spread_threshold,
-            resolution_volume_quantile=self.resolution_volume_quantile,
-            resolution_volatility_quantile=self.resolution_volatility_quantile,
-            rolling_window=self.rolling_window,
-        )
+        return _compute_microstructure_regime(df, **self.thresholds)
 
 
 class FeatureEngineer:
@@ -696,37 +541,9 @@ class FeatureEngineer:
                 basis_points=self.feature_config.spread.basis_points,
             ),
             DepthFeatures(),
-            RegimeFeatures(
-                pregame_hours=self.config.microstructure.regime_detection.pregame_hours,
-                halftime_buffer_minutes=self.config.microstructure.regime_detection.halftime_buffer_minutes,
-            ),
             LifecycleFeatures(),
             MicrostructureRegimeFeatures(
-                frozen_volume_threshold=self.config.microstructure.regime_classification.frozen_volume_threshold,
-                thin_spread_threshold=self.config.microstructure.regime_classification.thin_spread_threshold,
-                active_volume_zscore=self.config.microstructure.regime_classification.active_volume_zscore,
-                burst_volatility_k=getattr(
-                    self.config.microstructure.regime_classification, "burst_volatility_k", 2.5
-                ),
-                burst_volume_multiplier=getattr(
-                    self.config.microstructure.regime_classification, "burst_volume_multiplier", 1.5
-                ),
-                resolution_lifecycle_threshold=self.config.microstructure.regime_classification.resolution_lifecycle_threshold,
-                resolution_spread_threshold=getattr(
-                    self.config.microstructure.regime_classification,
-                    "resolution_spread_threshold",
-                    0.05,
-                ),
-                resolution_volume_quantile=getattr(
-                    self.config.microstructure.regime_classification,
-                    "resolution_volume_quantile",
-                    0.25,
-                ),
-                resolution_volatility_quantile=getattr(
-                    self.config.microstructure.regime_classification,
-                    "resolution_volatility_quantile",
-                    0.25,
-                ),
+                **asdict(self.config.microstructure.regime_classification)
             ),
         ]
 
@@ -772,7 +589,6 @@ class FeatureEngineer:
             data=df,
             metadata=contract.metadata,
             frequency=contract.frequency,
-            event_time=contract.event_time,
         )
 
     def engineer_dataset(self, dataset: MarketDataset) -> MarketDataset:
@@ -799,51 +615,3 @@ class FeatureEngineer:
 
         logger.info("Feature engineering complete")
         return featured_dataset
-
-    def get_feature_names(self) -> list[str]:
-        """Return the sorted names of the columns the extractors add to a three-row sample."""
-        dummy_df = pd.DataFrame(
-            {
-                "price_c": [50.0, 51.0, 52.0],
-                "price_o": [49.0, 50.0, 51.0],
-                "price_h": [51.0, 52.0, 53.0],
-                "price_l": [48.0, 49.0, 50.0],
-                "volume": [100, 150, 200],
-                "trade_count": [10, 15, 20],
-                "yes_bid_c": [49.0, 50.0, 51.0],
-                "yes_ask_c": [51.0, 52.0, 53.0],
-                "yes_bid_h": [50.0, 51.0, 52.0],
-                "yes_bid_l": [48.0, 49.0, 50.0],
-                "yes_ask_h": [52.0, 53.0, 54.0],
-                "yes_ask_l": [50.0, 51.0, 52.0],
-            },
-            index=pd.date_range("2024-01-01", periods=3, freq="min"),
-        )
-
-        original_cols = set(dummy_df.columns)
-
-        for extractor in self.extractors:
-            dummy_df = extractor.extract(dummy_df)
-
-        new_cols = set(dummy_df.columns) - original_cols
-        return sorted(new_cols)
-
-
-def engineer_features(dataset: MarketDataset, config: ELTRConfig | None = None) -> MarketDataset:
-    """
-    Compute features for every contract in a dataset with FeatureEngineer.
-
-    Parameters
-    ----------
-    dataset : MarketDataset
-        Dataset to process.
-    config : ELTRConfig | None
-        Platform configuration. Uses the global configuration if None.
-
-    Returns
-    -------
-    MarketDataset
-        Dataset with engineered features.
-    """
-    engineer = FeatureEngineer(config)
-    return engineer.engineer_dataset(dataset)

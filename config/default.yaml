@@ -11,8 +11,6 @@ data:
 output:
   base_path: "output"
   figures: "figures"
-  tables: "tables"
-  reports: "reports"
 
 categories:
   - Sports
@@ -23,13 +21,9 @@ categories:
 
 cleaning:
   min_observations: 50
-  winsorize_limits: [0.01, 0.01]  # lower and upper tail fractions
-  max_spread_pct: 0.50  # fraction, not percent
   min_price: 1  # cents
   max_price: 99  # cents
-  max_gap_minutes: 60
-  imputation_method: "forward_fill"
-  drop_zero_volume_only: false
+  imputation_method: "forward_fill"  # forward_fill, backward_fill or linear
 
 features:
   rolling_windows:
@@ -44,32 +38,14 @@ features:
   spread:
     basis_points: true
 
-normalization:
-  spread: "zscore"
-  volume: "percentile"
-  depth: "minmax"
-  volatility: "zscore"
-  price: "minmax"
-  default: "zscore"
-
 time_binning:
-  mode: "lifecycle"  # lifecycle, tts, event_aligned or calendar
-  n_bins: 50
-  event_window_hours_pre: 24
-  event_window_hours_post: 4
+  n_bins: 50  # equal-width lifecycle bins
 
 microstructure:
-  event_alignment:
-    interpolation_grid_minutes: 1
-    grid_hours_pre: 24
-    grid_hours_post: 4
   surge_detection:
     volume_threshold: 2.0
     volatility_threshold: 2.0
     lookback_window: 30
-  regime_detection:
-    pregame_hours: 24
-    halftime_buffer_minutes: 15
   regime_classification:
     frozen_volume_threshold: 0.1  # θ_F, Eq. 8 (Frozen)
     thin_spread_threshold: 0.15  # θ_T, Eq. 9 (Thin)
@@ -77,7 +53,7 @@ microstructure:
     burst_volatility_k: 2.5  # κ, Eq. 12 (Volatility Burst)
     burst_volume_multiplier: 1.5  # λ, Eq. 12 (Volatility Burst)
     resolution_lifecycle_threshold: 0.90  # ℓ*, Eq. 13 (Resolution Drift)
-    resolution_spread_threshold: 0.05  # quantile level for s̃*, Eq. 13 (Resolution Drift)
+    resolution_spread_quantile: 0.05  # quantile level for s̃*, Eq. 13 (Resolution Drift)
     resolution_volume_quantile: 0.25  # quantile level for v*, Eq. 13 (Resolution Drift)
     resolution_volatility_quantile: 0.25  # quantile level for σ*, Eq. 13 (Resolution Drift)
 
@@ -86,9 +62,7 @@ plots:
   figsize:
     single: [12, 6]
     quad: [14, 10]
-    heatmap: [16, 12]
   dpi: 150
-  colormap: "RdYlGn"
   category_colors:
     Sports: "#1f77b4"
     Politics: "#ff7f0e"
@@ -97,10 +71,6 @@ plots:
     Culture: "#9467bd"
   save_format: "png"
   transparent: false
-
-timezone:
-  input: "UTC"
-  output: "America/New_York"
 
 logging:
   level: "INFO"

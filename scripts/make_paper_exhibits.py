@@ -1,13 +1,13 @@
 """
 Build the paper's exhibits from the pipeline's exported tables.
 
-Reads output/tables/ (written by `python ELTR.py --full-analysis`) and writes
+Reads output/tables/ (written by `python ELTR.py`) and writes
 to exhibits/:
     F01_lifecycle_spread_volume_volatility.png  (Figure 1)
     F02_state_distribution_over_lifecycle.png   (Figure 2)
     F03_regime_transition_matrix.png            (Figure 3)
     F04_regime_entropy_distribution.png         (Figure 4)
-    T01_summary_statistics.tex                  (Table 1 body)
+    T01_summary_statistics.tex                  (Table 1 tabular)
 
 Usage, from the repository root (--tables and --out override the two
 directories):

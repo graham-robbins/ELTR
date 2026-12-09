@@ -7,14 +7,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, auto
-from typing import Any, Protocol, TypeAlias
+from typing import TypeAlias
 
 import pandas as pd
 
 ContractID: TypeAlias = str
 Category: TypeAlias = str
-Price: TypeAlias = float
-Volume: TypeAlias = int
 Timestamp: TypeAlias = pd.Timestamp
 
 
@@ -39,18 +37,6 @@ class MarketStatus(Enum):
         return mapping.get(status.lower(), cls.UNKNOWN)
 
 
-class EventRegime(Enum):
-    """Event-relative period of an observation; distinct from the six microstructure states."""
-
-    PRE_EVENT = auto()
-    PREGAME = auto()
-    IN_GAME = auto()
-    HALFTIME = auto()
-    POST_EVENT = auto()
-    EVENT_RELEASE = auto()
-    UNKNOWN = auto()
-
-
 class DataFrequency(Enum):
     """Sampling frequency of a contract's timeseries."""
 
@@ -58,64 +44,6 @@ class DataFrequency(Enum):
     MINUTE = auto()
     HOUR = auto()
     DAY = auto()
-
-
-@dataclass
-class OHLCV:
-    """Open, high, low and close prices and volume for one interval."""
-
-    open: float | None
-    high: float | None
-    low: float | None
-    close: float | None
-    volume: int
-
-    @property
-    def is_valid(self) -> bool:
-        """Whether the close price is present."""
-        return self.close is not None
-
-    @property
-    def range(self) -> float | None:
-        """High minus low, or None if either is missing."""
-        if self.high is not None and self.low is not None:
-            return self.high - self.low
-        return None
-
-
-@dataclass
-class BidAsk:
-    """Best bid and ask quote."""
-
-    bid: float | None
-    ask: float | None
-
-    @property
-    def spread(self) -> float | None:
-        """Ask minus bid, or None if either is missing."""
-        if self.bid is not None and self.ask is not None:
-            return self.ask - self.bid
-        return None
-
-    @property
-    def midpoint(self) -> float | None:
-        """Midprice (bid + ask) / 2, or None if either is missing."""
-        if self.bid is not None and self.ask is not None:
-            return (self.bid + self.ask) / 2
-        return None
-
-    @property
-    def spread_pct(self) -> float | None:
-        """
-        Spread divided by midpoint, the paper's s̃_t.
-
-        None if a quote is missing or the midpoint is not positive.
-        """
-        mid = self.midpoint
-        spread = self.spread
-        if mid is not None and spread is not None and mid > 0:
-            return spread / mid
-        return None
 
 
 @dataclass
@@ -165,7 +93,6 @@ class ContractTimeseries:
     data: pd.DataFrame
     metadata: ContractMetadata | None = None
     frequency: DataFrequency = DataFrequency.MINUTE
-    event_time: Timestamp | None = None
 
     @property
     def n_observations(self) -> int:
@@ -251,22 +178,3 @@ class MarketDataset:
         panel = panel.reset_index()
         panel = panel.set_index(["contract_id", "timestamp"])
         return panel.sort_index()
-
-
-@dataclass
-class AnalyticsResult:
-    """Named analytics output for a contract or category."""
-
-    name: str
-    contract_id: ContractID | None
-    category: Category | None
-    data: pd.DataFrame | pd.Series
-    metadata: dict[str, Any] = field(default_factory=dict)
-
-
-class FeatureExtractor(Protocol):
-    """Interface for objects that compute features from a contract."""
-
-    def extract(self, data: ContractTimeseries) -> pd.DataFrame:
-        """Return the features computed from ``data``."""
-        ...

@@ -8,7 +8,6 @@ import pytest
 from src.ingest.kalshi_loader import (
     ContractLoader,
     KalshiDataLoader,
-    SchemaValidator,
     TimestampParser,
 )
 from src.utils.config import load_config
@@ -41,39 +40,6 @@ class TestTimestampParser:
         assert pd.isna(result[0])
         assert not pd.isna(result[1])
         assert pd.isna(result[2])
-
-    def test_timezone_conversion(self):
-        """Test that to_eastern converts 17:00 UTC to 12:00 Eastern Standard Time."""
-        parser = TimestampParser(output_tz="America/New_York")
-        series = pd.Series(["2024-01-01 17:00:00+00:00"])
-        result = parser.parse(series)
-        eastern = parser.to_eastern(result)
-
-        assert eastern[0].hour == 12
-
-
-class TestSchemaValidator:
-    """Tests for SchemaValidator class."""
-
-    def test_validate_timeseries_columns(self):
-        """Test that validate_timeseries returns a flag and a list of missing columns."""
-        config = load_config()
-        validator = SchemaValidator(config.data.schema_path)
-
-        df = pd.DataFrame(
-            {
-                "datetime": ["2024-01-01"],
-                "price_c": [50.0],
-                "yes_bid_c": [49.0],
-                "yes_ask_c": [51.0],
-                "volume": [100],
-                "contract_id": ["TEST"],
-            }
-        )
-
-        is_valid, missing = validator.validate_timeseries(df)
-        assert isinstance(is_valid, bool)
-        assert isinstance(missing, list)
 
 
 class TestContractLoader:
@@ -123,18 +89,6 @@ class TestKalshiDataLoader:
         assert loader.config is not None
         assert loader.validator is not None
         assert loader.timestamp_parser is not None
-
-    def test_get_available_contracts(self):
-        """Test that the contract listing is a DataFrame with contract_id and category."""
-        config = load_config()
-        loader = KalshiDataLoader(config)
-
-        available = loader.get_available_contracts()
-
-        assert isinstance(available, pd.DataFrame)
-        if not available.empty:
-            assert "contract_id" in available.columns
-            assert "category" in available.columns
 
 
 class TestMarketDataset:

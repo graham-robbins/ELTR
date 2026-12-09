@@ -13,7 +13,6 @@ from src.features.feature_engineering import (
     LiquidityFeatures,
     MicrostructureRegimeFeatures,
     MicrostructureState,
-    RegimeFeatures,
     ReturnFeatures,
     SpreadFeatures,
     VolatilityFeatures,
@@ -268,42 +267,6 @@ class TestDepthFeatures:
         assert "book_thinning" in result.columns
 
 
-class TestRegimeFeatures:
-    """Tests for RegimeFeatures extractor."""
-
-    def test_hour_of_day(self):
-        """Test that hour_of_day lies in [0, 23]."""
-        extractor = RegimeFeatures()
-        df = create_sample_df(20)
-
-        result = extractor.extract(df)
-
-        assert "hour_of_day" in result.columns
-        assert result["hour_of_day"].min() >= 0
-        assert result["hour_of_day"].max() <= 23
-
-    def test_day_of_week(self):
-        """Test that day_of_week lies in [0, 6]."""
-        extractor = RegimeFeatures()
-        df = create_sample_df(20)
-
-        result = extractor.extract(df)
-
-        assert "day_of_week" in result.columns
-        assert result["day_of_week"].min() >= 0
-        assert result["day_of_week"].max() <= 6
-
-    def test_is_market_hours(self):
-        """Test that is_market_hours is a 0/1 flag."""
-        extractor = RegimeFeatures()
-        df = create_sample_df(20)
-
-        result = extractor.extract(df)
-
-        assert "is_market_hours" in result.columns
-        assert result["is_market_hours"].isin([0, 1]).all()
-
-
 class TestLifecycleFeatures:
     """Tests for LifecycleFeatures extractor."""
 
@@ -508,17 +471,6 @@ class TestFeatureEngineer:
         assert len(result) == 3
         for contract in result:
             assert "pct_return" in contract.data.columns
-
-    def test_get_feature_names(self):
-        """Test that get_feature_names returns a non-empty list including pct_return."""
-        config = load_config()
-        engineer = FeatureEngineer(config)
-
-        feature_names = engineer.get_feature_names()
-
-        assert isinstance(feature_names, list)
-        assert len(feature_names) > 0
-        assert "pct_return" in feature_names
 
 
 if __name__ == "__main__":

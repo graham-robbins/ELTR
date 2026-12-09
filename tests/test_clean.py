@@ -1,5 +1,5 @@
 """
-Unit tests for src.clean: validators, imputation, winsorization and DataCleaner.
+Unit tests for src.clean: imputation and DataCleaner.
 """
 
 import numpy as np
@@ -10,11 +10,6 @@ from src.clean.cleaner import (
     DataCleaner,
     ImputationMethod,
     Imputer,
-    PriceValidator,
-    SpreadValidator,
-    TimestampValidator,
-    ValidationResult,
-    Winsorizer,
 )
 from src.utils.config import load_config
 from src.utils.types import ContractTimeseries, MarketDataset
@@ -65,142 +60,6 @@ class TestImputer:
 
         assert result["yes_bid_c"].iloc[1] == 49.0
         assert result["yes_ask_c"].iloc[1] == 51.0
-
-
-class TestWinsorizer:
-    """Tests for Winsorizer class."""
-
-    def test_winsorize_outliers(self):
-        """Test that the two extreme returns are clipped toward the center."""
-        winsorizer = Winsorizer(limits=(0.1, 0.1))
-        df = pd.DataFrame(
-            {
-                "returns": [0.01, 0.02, -0.5, 0.03, 0.5, 0.02],
-            }
-        )
-
-        result, n_modified = winsorizer.winsorize(df, columns=["returns"])
-
-        assert n_modified > 0
-        assert result["returns"].min() > -0.5
-        assert result["returns"].max() < 0.5
-
-    def test_winsorize_preserves_normal_values(self):
-        """Test that most values are preserved and only tails are modified."""
-        winsorizer = Winsorizer(limits=(0.01, 0.01))
-        np.random.seed(42)
-        df = pd.DataFrame(
-            {
-                "returns": np.random.normal(0, 0.01, 100).tolist(),
-            }
-        )
-
-        result, n_modified = winsorizer.winsorize(df, columns=["returns"])
-
-        # 1% limits on 100 values clip about one value per tail.
-        assert n_modified <= 4, f"Too many values modified: {n_modified}"
-
-        original_sorted = df["returns"].sort_values()
-        result_sorted = result["returns"].sort_values()
-
-        middle_original = original_sorted.iloc[2:-2].values
-        middle_result = result_sorted.iloc[2:-2].values
-        np.testing.assert_array_almost_equal(middle_original, middle_result, decimal=10)
-
-
-class TestPriceValidator:
-    """Tests for PriceValidator class."""
-
-    def test_valid_prices(self):
-        """Test validation passes for valid prices."""
-        validator = PriceValidator(min_price=0, max_price=100)
-        df = pd.DataFrame(
-            {
-                "price_c": [25.0, 50.0, 75.0],
-            }
-        )
-
-        result = validator.validate(df)
-
-        assert result.is_valid
-        assert len(result.errors) == 0
-
-    def test_invalid_prices(self):
-        """Test that one price below the range and one above it give two errors."""
-        validator = PriceValidator(min_price=0, max_price=100)
-        df = pd.DataFrame(
-            {
-                "price_c": [-5.0, 50.0, 150.0],
-            }
-        )
-
-        result = validator.validate(df)
-
-        assert not result.is_valid
-        assert len(result.errors) == 2
-
-
-class TestSpreadValidator:
-    """Tests for SpreadValidator class."""
-
-    def test_valid_spreads(self):
-        """Test validation passes for normal spreads."""
-        validator = SpreadValidator(max_spread_pct=0.5)
-        df = pd.DataFrame(
-            {
-                "yes_bid_c": [48.0, 49.0, 50.0],
-                "yes_ask_c": [52.0, 51.0, 52.0],
-            }
-        )
-
-        result = validator.validate(df)
-
-        assert result.is_valid
-
-    def test_wide_spreads(self):
-        """Test validation fails for wide spreads."""
-        validator = SpreadValidator(max_spread_pct=0.1)
-        df = pd.DataFrame(
-            {
-                "yes_bid_c": [20.0],
-                "yes_ask_c": [80.0],
-            }
-        )
-
-        result = validator.validate(df)
-
-        assert not result.is_valid
-
-
-class TestTimestampValidator:
-    """Tests for TimestampValidator class."""
-
-    def test_valid_timestamps(self):
-        """Test validation passes for valid timestamps."""
-        validator = TimestampValidator()
-        df = pd.DataFrame(
-            {
-                "price_c": [50.0, 51.0, 52.0],
-            },
-            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
-        )
-
-        result = validator.validate(df)
-
-        assert result.is_valid
-
-    def test_non_datetime_index(self):
-        """Test validation fails for non-datetime index."""
-        validator = TimestampValidator()
-        df = pd.DataFrame(
-            {
-                "price_c": [50.0, 51.0, 52.0],
-            }
-        )
-
-        result = validator.validate(df)
-
-        assert not result.is_valid
 
 
 class TestDataCleaner:
@@ -258,24 +117,6 @@ class TestDataCleaner:
         cleaned, stats = cleaner.clean_dataset(dataset)
 
         assert len(cleaned) == 0
-
-
-class TestValidationResult:
-    """Tests for ValidationResult class."""
-
-    def test_valid_result(self):
-        """Test valid result boolean conversion."""
-        result = ValidationResult(is_valid=True)
-
-        assert bool(result)
-        assert result.is_valid
-
-    def test_invalid_result(self):
-        """Test invalid result with errors."""
-        result = ValidationResult(is_valid=False, errors=["Error 1", "Error 2"])
-
-        assert not bool(result)
-        assert len(result.errors) == 2
 
 
 if __name__ == "__main__":

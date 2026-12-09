@@ -4,15 +4,12 @@ Diagnostic figures written by the pipeline to output/figures/.
 PlotManager.generate_dataset_report writes:
 
 - category_volume_comparison, stacked_volume: volume by category.
-- liquidity_heatmap: hourly volume per contract.
 - spread_tightening_curve: min-max scaled spread against lifecycle position.
 - liquidity_trajectory: z-scored volume and depth resilience against
   lifecycle position.
 - volatility_burst_map: burst intensity and frequency by category and
   lifecycle bin.
-- regime_occupancy, regime_transitions: state shares by category and the
-  state transition matrix.
-- category_fingerprints: radar chart of category medians of five metrics.
+- regime_occupancy: state shares by category.
 
 The paper's figures are built separately by scripts/make_paper_exhibits.py.
 """
@@ -26,7 +23,6 @@ import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import seaborn as sns
 
 from src.utils.config import ELTRConfig, get_config
 from src.utils.logging import get_logger
@@ -60,10 +56,7 @@ class BasePlotter(ABC):
 
     def _setup_style(self) -> None:
         """Set the global matplotlib style, DPI and font sizes."""
-        try:
-            plt.style.use(self.plot_config.style)
-        except OSError:
-            plt.style.use("seaborn-v0_8-whitegrid")
+        plt.style.use(self.plot_config.style)
 
         plt.rcParams["figure.dpi"] = self.plot_config.dpi
         plt.rcParams["savefig.dpi"] = self.plot_config.dpi
@@ -113,101 +106,6 @@ class BasePlotter(ABC):
 
         logger.info(f"Saved figure: {filepath}")
         return filepath
-
-
-class HeatmapPlotter(BasePlotter):
-    """Plot heatmaps of a matrix and of per-contract liquidity over time."""
-
-    def plot(
-        self,
-        data: pd.DataFrame,
-        title: str = "Heatmap",
-        cmap: str | None = None,
-        annot: bool = True,
-        fmt: str = ".2f",
-    ) -> plt.Figure:
-        """
-        Plot a matrix as a heatmap with the colormap centered at zero.
-
-        Parameters
-        ----------
-        data : pd.DataFrame
-            Matrix to plot.
-        title : str, default "Heatmap"
-            Figure title.
-        cmap : str, optional
-            Colormap name; defaults to ``config.plots.colormap``.
-        annot : bool, default True
-            Write each cell's value in the cell.
-        fmt : str, default ".2f"
-            Format of the cell values.
-
-        Returns
-        -------
-        plt.Figure
-        """
-        fig, ax = plt.subplots(figsize=self.plot_config.figsize.heatmap)
-
-        if cmap is None:
-            cmap = self.plot_config.colormap
-
-        sns.heatmap(
-            data,
-            ax=ax,
-            cmap=cmap,
-            annot=annot,
-            fmt=fmt,
-            center=0,
-            square=True,
-            linewidths=0.5,
-        )
-
-        ax.set_title(title, fontsize=14, fontweight="bold")
-        fig.tight_layout()
-
-        return fig
-
-    def plot_liquidity_heatmap(
-        self,
-        dataset: MarketDataset,
-        metric: str = "volume",
-        resample_freq: str = "h",
-    ) -> plt.Figure:
-        """
-        Plot a metric summed per contract and calendar period.
-
-        Rows are contracts, labeled by the first 20 characters of the
-        contract ID; columns are the 48 earliest periods that fall within
-        any contract's span.
-
-        Parameters
-        ----------
-        dataset : MarketDataset
-            Contracts to plot; those without ``metric`` are skipped.
-        metric : str, default "volume"
-            Column to sum.
-        resample_freq : str, default "h"
-            Pandas offset alias for the period length.
-
-        Returns
-        -------
-        plt.Figure
-        """
-        data_dict = {}
-        for contract in dataset:
-            if metric in contract.data.columns:
-                resampled = contract.data[metric].resample(resample_freq).sum()
-                data_dict[contract.contract_id[:20]] = resampled
-
-        if not data_dict:
-            fig, ax = plt.subplots()
-            ax.text(0.5, 0.5, "No data available", ha="center", va="center")
-            return fig
-
-        df = pd.DataFrame(data_dict).T
-        df = df.iloc[:, :48]
-
-        return self.plot(df, title=f"Liquidity Heatmap ({metric})", annot=False)
 
 
 class CategoryPlotter(BasePlotter):
@@ -394,11 +292,7 @@ class SpreadTighteningPlotter(BasePlotter):
                     continue
 
                 if "lifecycle_ratio" not in df.columns:
-                    df = compute_lifecycle_features(
-                        df,
-                        start_time=df.index.min(),
-                        end_time=df.index.max(),
-                    )
+                    df = compute_lifecycle_features(df)
 
                 df["lifecycle_bin"] = make_lifecycle_bins(df, n_bins=n_bins)
                 binned = aggregate_by_bins(df, "lifecycle_bin", {"spread": "median"})
@@ -499,11 +393,7 @@ class LiquidityTrajectoryPlotter(BasePlotter):
                     continue
 
                 if "lifecycle_ratio" not in df.columns:
-                    df = compute_lifecycle_features(
-                        df,
-                        start_time=df.index.min(),
-                        end_time=df.index.max(),
-                    )
+                    df = compute_lifecycle_features(df)
 
                 df["lifecycle_bin"] = make_lifecycle_bins(df, n_bins=n_bins)
 
@@ -610,11 +500,7 @@ class VolatilityBurstPlotter(BasePlotter):
                     continue
 
                 if "lifecycle_ratio" not in df.columns:
-                    df = compute_lifecycle_features(
-                        df,
-                        start_time=df.index.min(),
-                        end_time=df.index.max(),
-                    )
+                    df = compute_lifecycle_features(df)
 
                 df["lifecycle_bin"] = make_lifecycle_bins(df, n_bins=n_bins)
 
@@ -681,16 +567,15 @@ class VolatilityBurstPlotter(BasePlotter):
 
 
 class RegimeOccupancyPlotter(BasePlotter):
-    """Plot microstructure state shares and the state transition matrix."""
+    """Plot microstructure state shares by category."""
 
-    REGIME_COLORS = {
-        "FROZEN": "#9e9e9e",
-        "THIN": "#ffeb3b",
-        "BASELINE": "#4caf50",
-        "ACTIVE_INFORMATION": "#2196f3",
-        "VOLATILITY_BURST": "#f44336",
-        "RESOLUTION_DRIFT": "#9c27b0",
-        "UNKNOWN": "#607d8b",
+    STATES = {
+        "frozen": ("Frozen", "#8E9799"),
+        "thin": ("Thin", "#D4B083"),
+        "baseline": ("Baseline", "#77967A"),
+        "active_info": ("Active Information", "#6F89A8"),
+        "volatility_burst": ("Volatility Burst", "#B56D6B"),
+        "resolution_drift": ("Resolution Drift", "#AFA8B5"),
     }
 
     def plot(
@@ -705,8 +590,8 @@ class RegimeOccupancyPlotter(BasePlotter):
         Parameters
         ----------
         dataset : MarketDataset
-            Contracts to plot; those without ``microstructure_state`` are
-            skipped.
+            Contracts to plot; those without ``microstructure_state_name``
+            are skipped.
         by_category : bool, default True
             Draw one bar per category instead of one pooled bar.
         stacked : bool, default True
@@ -725,17 +610,12 @@ class RegimeOccupancyPlotter(BasePlotter):
 
         for contract in dataset:
             df = contract.data
-            if "microstructure_state" not in df.columns:
+            if "microstructure_state_name" not in df.columns:
                 continue
 
             cat = contract.category if by_category else "All"
-            state_counts = df["microstructure_state"].value_counts()
-
-            for state, count in state_counts.items():
-                state_name = str(state).replace("MicrostructureState.", "")
-                if state_name not in regime_counts[cat]:
-                    regime_counts[cat][state_name] = 0
-                regime_counts[cat][state_name] += count
+            for state, count in df["microstructure_state_name"].value_counts().items():
+                regime_counts[cat][state] = regime_counts[cat].get(state, 0) + count
 
         all_regimes = set()
         for cat_regimes in regime_counts.values():
@@ -746,7 +626,7 @@ class RegimeOccupancyPlotter(BasePlotter):
             ax.text(0.5, 0.5, "No regime data available", ha="center", va="center")
             return fig
 
-        all_regimes = sorted(all_regimes)
+        all_regimes = [state for state in self.STATES if state in all_regimes]
         regime_data = {regime: [] for regime in all_regimes}
 
         for cat in categories:
@@ -763,12 +643,12 @@ class RegimeOccupancyPlotter(BasePlotter):
         if stacked:
             bottom = np.zeros(len(categories))
             for regime in all_regimes:
-                color = self.REGIME_COLORS.get(regime, "#333333")
+                label, color = self.STATES[regime]
                 ax.bar(
                     x,
                     regime_data[regime],
                     width,
-                    label=regime,
+                    label=label,
                     bottom=bottom,
                     color=color,
                 )
@@ -776,13 +656,13 @@ class RegimeOccupancyPlotter(BasePlotter):
         else:
             bar_width = width / len(all_regimes)
             for i, regime in enumerate(all_regimes):
-                color = self.REGIME_COLORS.get(regime, "#333333")
+                label, color = self.STATES[regime]
                 offset = (i - len(all_regimes) / 2 + 0.5) * bar_width
                 ax.bar(
                     x + offset,
                     regime_data[regime],
                     bar_width,
-                    label=regime,
+                    label=label,
                     color=color,
                 )
 
@@ -792,190 +672,6 @@ class RegimeOccupancyPlotter(BasePlotter):
         ax.set_title("Microstructure Regime Occupancy by Category")
         ax.legend(loc="upper right", bbox_to_anchor=(1.15, 1))
         ax.set_ylim(0, 105)
-
-        fig.tight_layout()
-
-        return fig
-
-    def plot_transitions(
-        self,
-        dataset: MarketDataset,
-    ) -> plt.Figure:
-        """
-        Plot the row-normalized transition matrix, pooled over contracts.
-
-        Parameters
-        ----------
-        dataset : MarketDataset
-            Contracts to plot; those without ``microstructure_state`` are
-            skipped.
-
-        Returns
-        -------
-        plt.Figure
-        """
-        all_regimes = set()
-        transition_counts = {}
-
-        for contract in dataset:
-            df = contract.data
-            if "microstructure_state" not in df.columns:
-                continue
-
-            states = df["microstructure_state"].astype(str).str.replace("MicrostructureState.", "")
-            all_regimes.update(states.unique())
-
-            for i in range(len(states) - 1):
-                from_state = states.iloc[i]
-                to_state = states.iloc[i + 1]
-                key = (from_state, to_state)
-                transition_counts[key] = transition_counts.get(key, 0) + 1
-
-        if not all_regimes:
-            fig, ax = plt.subplots()
-            ax.text(0.5, 0.5, "No regime data available", ha="center", va="center")
-            return fig
-
-        all_regimes = sorted(all_regimes)
-        n_regimes = len(all_regimes)
-        matrix = np.zeros((n_regimes, n_regimes))
-
-        for (from_state, to_state), count in transition_counts.items():
-            if from_state in all_regimes and to_state in all_regimes:
-                i = all_regimes.index(from_state)
-                j = all_regimes.index(to_state)
-                matrix[i, j] = count
-
-        row_sums = matrix.sum(axis=1, keepdims=True)
-        with np.errstate(all="ignore"):
-            matrix_norm = np.divide(matrix, row_sums, where=row_sums > 0)
-            matrix_norm = np.nan_to_num(matrix_norm)
-
-        fig, ax = plt.subplots(figsize=self.plot_config.figsize.heatmap)
-
-        sns.heatmap(
-            matrix_norm,
-            ax=ax,
-            xticklabels=all_regimes,
-            yticklabels=all_regimes,
-            annot=True,
-            fmt=".2f",
-            cmap="Blues",
-            vmin=0,
-            vmax=1,
-        )
-
-        ax.set_xlabel("To State")
-        ax.set_ylabel("From State")
-        ax.set_title("Regime Transition Probabilities")
-        plt.xticks(rotation=45, ha="right")
-        plt.yticks(rotation=0)
-
-        fig.tight_layout()
-
-        return fig
-
-
-class CategoryFingerprintPlotter(BasePlotter):
-    """Plot a radar chart comparing categories on several metrics."""
-
-    DEFAULT_METRICS = [
-        "spread",
-        "volume",
-        "volatility_short",
-        "depth_resilience",
-        "book_thinning",
-    ]
-
-    def plot(
-        self,
-        dataset: MarketDataset,
-        metrics: list[str] | None = None,
-    ) -> plt.Figure:
-        """
-        Plot each category's median of per-contract medians, one axis per metric.
-
-        Each metric is min-max scaled across categories. A metric that none
-        of a category's contracts has is scored 0 for that category before
-        scaling.
-
-        Parameters
-        ----------
-        dataset : MarketDataset
-            Contracts to plot.
-        metrics : list of str, optional
-            Columns to compare; defaults to DEFAULT_METRICS. Fewer than
-            three gives a placeholder figure.
-
-        Returns
-        -------
-        plt.Figure
-        """
-        if metrics is None:
-            metrics = self.DEFAULT_METRICS
-
-        categories = dataset.categories
-        if len(categories) == 0:
-            fig, ax = plt.subplots()
-            ax.text(0.5, 0.5, "No data available", ha="center", va="center")
-            return fig
-
-        category_profiles = {cat: {} for cat in categories}
-
-        for category in categories:
-            cat_data = dataset.filter_by_category(category)
-            for metric in metrics:
-                values = []
-                for contract in cat_data:
-                    if metric in contract.data.columns:
-                        values.append(contract.data[metric].median())
-                if values:
-                    category_profiles[category][metric] = np.median(values)
-                else:
-                    category_profiles[category][metric] = 0
-
-        available_metrics = [
-            m for m in metrics if any(m in profile for profile in category_profiles.values())
-        ]
-
-        if len(available_metrics) < 3:
-            fig, ax = plt.subplots()
-            ax.text(0.5, 0.5, "Insufficient metrics for radar chart", ha="center", va="center")
-            return fig
-
-        all_values = {m: [] for m in available_metrics}
-        for profile in category_profiles.values():
-            for m in available_metrics:
-                all_values[m].append(profile.get(m, 0))
-
-        normalized_profiles = {cat: {} for cat in categories}
-        for m in available_metrics:
-            min_val = min(all_values[m])
-            max_val = max(all_values[m])
-            range_val = max_val - min_val if max_val > min_val else 1
-            for cat in categories:
-                val = category_profiles[cat].get(m, 0)
-                normalized_profiles[cat][m] = (val - min_val) / range_val
-
-        n_metrics = len(available_metrics)
-        angles = np.linspace(0, 2 * np.pi, n_metrics, endpoint=False).tolist()
-        angles += angles[:1]
-
-        fig, ax = plt.subplots(figsize=self.plot_config.figsize.single, subplot_kw={"polar": True})
-
-        for category in categories:
-            values = [normalized_profiles[category].get(m, 0) for m in available_metrics]
-            values += values[:1]
-            color = self.plot_config.category_colors.get(category, "#333333")
-            ax.plot(angles, values, linewidth=2, label=category, color=color)
-            ax.fill(angles, values, alpha=0.15, color=color)
-
-        ax.set_xticks(angles[:-1])
-        ax.set_xticklabels([m.replace("_", "\n") for m in available_metrics])
-        ax.set_ylim(0, 1.1)
-
-        ax.legend(loc="upper right", bbox_to_anchor=(1.3, 1))
-        ax.set_title("Category Microstructure Fingerprints", pad=20)
 
         fig.tight_layout()
 
@@ -995,13 +691,11 @@ class PlotManager:
     def __init__(self, config: ELTRConfig | None = None):
         self.config = config or get_config()
 
-        self.heatmap = HeatmapPlotter(config)
         self.category = CategoryPlotter(config)
         self.spread_tightening = SpreadTighteningPlotter(config)
         self.liquidity_trajectory = LiquidityTrajectoryPlotter(config)
         self.volatility_burst = VolatilityBurstPlotter(config)
         self.regime_occupancy = RegimeOccupancyPlotter(config)
-        self.fingerprint = CategoryFingerprintPlotter(config)
 
     def generate_dataset_report(
         self,
@@ -1009,7 +703,7 @@ class PlotManager:
         output_dir: Path | None = None,
     ) -> list[Path]:
         """
-        Write the nine diagnostic figures listed in the module docstring.
+        Write the diagnostic figures listed in the module docstring.
 
         Parameters
         ----------
@@ -1039,10 +733,6 @@ class PlotManager:
         path = self.category.save(fig, "stacked_volume", output_dir)
         saved.append(path)
 
-        fig = self.heatmap.plot_liquidity_heatmap(dataset, metric="volume")
-        path = self.heatmap.save(fig, "liquidity_heatmap", output_dir)
-        saved.append(path)
-
         logger.info("Generating lifecycle and regime plots...")
 
         fig = self.spread_tightening.plot(dataset, n_bins=50, by_category=True)
@@ -1061,39 +751,5 @@ class PlotManager:
         path = self.regime_occupancy.save(fig, "regime_occupancy", output_dir)
         saved.append(path)
 
-        fig = self.regime_occupancy.plot_transitions(dataset)
-        path = self.regime_occupancy.save(fig, "regime_transitions", output_dir)
-        saved.append(path)
-
-        fig = self.fingerprint.plot(dataset)
-        path = self.fingerprint.save(fig, "category_fingerprints", output_dir)
-        saved.append(path)
-
         logger.info(f"Generated {len(saved)} dataset figures")
         return saved
-
-
-def generate_all_plots(
-    dataset: MarketDataset,
-    config: ELTRConfig | None = None,
-    output_dir: Path | None = None,
-) -> list[Path]:
-    """
-    Write the diagnostic figure set; see PlotManager.generate_dataset_report.
-
-    Parameters
-    ----------
-    dataset : MarketDataset
-        Contracts to plot.
-    config : ELTRConfig, optional
-        Pipeline configuration; defaults to get_config().
-    output_dir : Path, optional
-        Output directory; defaults to ``config.output.figures_path``.
-
-    Returns
-    -------
-    list of Path
-        Paths of the written figures.
-    """
-    manager = PlotManager(config)
-    return manager.generate_dataset_report(dataset, output_dir)

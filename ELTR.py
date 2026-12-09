@@ -3,11 +3,11 @@ Command-line entry point for the ELTR analysis pipeline.
 
 ELTR is "Episodic Liquidity and Trading Regimes in Prediction Markets"
 (paper.tex). The pipeline runs ingestion, cleaning, feature engineering,
-microstructure analysis, event-aligned trajectories, figures and CSV export,
-writing ``figures/`` and ``tables/`` under ``--output-dir``.
+microstructure analysis, figures and CSV export, writing ``figures/`` and
+``tables/`` under ``--output-dir``.
 
 Usage:
-    python ELTR.py --full-analysis
+    python ELTR.py
     python ELTR.py --categories Sports,Politics --output-dir results
     python ELTR.py --event-type economics --no-figures
 """
@@ -17,31 +17,21 @@ from __future__ import annotations
 import argparse
 import gc
 import sys
-import warnings
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from src.clean.cleaner import CleaningStats, DataCleaner
 from src.features.feature_engineering import FeatureEngineer
 from src.ingest.kalshi_loader import KalshiDataLoader
 from src.microstructure.analysis import MicrostructureAnalyzer
-from src.microstructure.event_alignment import EventTrajectoryAnalyzer
 from src.plots.plotting import PlotManager
-from src.utils.config import ELTRConfig, get_config, load_config
+from src.utils.config import ELTRConfig, get_config, load_config, set_config
 from src.utils.export import MetricsExporter
 from src.utils.logging import get_logger, setup_logging
 from src.utils.types import Category, MarketDataset
-
-warnings.filterwarnings("ignore")
-
-np.random.seed(42)
-pd.set_option("display.float_format", lambda x: f"{x:.4f}")
-pd.set_option("display.max_columns", None)
-pd.set_option("display.width", None)
 
 
 class PipelineStage:
@@ -67,7 +57,6 @@ class IngestionStage(PipelineStage):
 
     def run(self, data: Any = None) -> MarketDataset:
         """Load the configured categories from CSV; ``data`` is ignored."""
-        self.logger.info("Starting data ingestion")
         dataset = self.loader.load_all(
             categories=self.categories,
             min_observations=self.config.cleaning.min_observations,
@@ -85,10 +74,7 @@ class CleaningStage(PipelineStage):
 
     def run(self, data: MarketDataset) -> tuple[MarketDataset, dict[str, CleaningStats]]:
         """Return the cleaned dataset and per-contract cleaning statistics."""
-        self.logger.info("Starting data cleaning")
-        cleaned, stats = self.cleaner.clean_dataset(data)
-        self.logger.info(f"Cleaned {len(cleaned)} contracts")
-        return cleaned, stats
+        return self.cleaner.clean_dataset(data)
 
 
 class FeatureStage(PipelineStage):
@@ -100,10 +86,7 @@ class FeatureStage(PipelineStage):
 
     def run(self, data: MarketDataset) -> MarketDataset:
         """Engineer features for all contracts."""
-        self.logger.info("Starting feature engineering")
-        featured = self.engineer.engineer_dataset(data)
-        self.logger.info(f"Engineered features for {len(featured)} contracts")
-        return featured
+        return self.engineer.engineer_dataset(data)
 
 
 class MicrostructureStage(PipelineStage):
@@ -113,12 +96,10 @@ class MicrostructureStage(PipelineStage):
         super().__init__("microstructure", config)
         self.analyzer = MicrostructureAnalyzer(config)
 
-    def run(self, data: MarketDataset) -> tuple[MarketDataset, pd.DataFrame]:
-        """Return the input dataset unchanged and the per-contract microstructure summary."""
-        self.logger.info("Starting microstructure analysis")
-        metrics, summary_df = self.analyzer.analyze_dataset(data)
-        self.logger.info(f"Analyzed microstructure for {len(metrics)} contracts")
-        return data, summary_df
+    def run(self, data: MarketDataset) -> pd.DataFrame:
+        """Return the per-contract microstructure summary."""
+        _, summary_df = self.analyzer.analyze_dataset(data)
+        return summary_df
 
 
 class VisualizationStage(PipelineStage):
@@ -131,40 +112,16 @@ class VisualizationStage(PipelineStage):
 
     def run(self, data: MarketDataset) -> list[Path]:
         """Generate the dataset figures and return their paths."""
-        self.logger.info("Starting visualization generation")
-        saved_paths = self.plot_manager.generate_dataset_report(data, self.output_dir)
-        self.logger.info(f"Generated {len(saved_paths)} figures")
-        return saved_paths
-
-
-class EventTrajectoryStage(PipelineStage):
-    """Event trajectory analysis stage."""
-
-    def __init__(self, config: ELTRConfig):
-        super().__init__("event_trajectories", config)
-        self.analyzer = EventTrajectoryAnalyzer(config)
-
-    def run(self, data: MarketDataset) -> dict[str, Any]:
-        """Compute event-aligned trajectories."""
-        self.logger.info("Starting event trajectory analysis")
-        trajectories = self.analyzer.analyze_dataset(data)
-        signatures = self.analyzer.compute_signature_trajectories(data)
-        self.logger.info(f"Computed trajectories for {len(trajectories)} metrics")
-        return {
-            "trajectories": trajectories,
-            "signatures": signatures,
-            "time_grid_hours": self.analyzer.get_time_grid_hours(),
-        }
+        return self.plot_manager.generate_dataset_report(data, self.output_dir)
 
 
 class BatchedResearchPipeline:
     """
     Analysis pipeline that processes contracts in fixed-size batches.
 
-    Ingestion and cleaning run once on the full dataset. Feature engineering,
-    microstructure analysis and event trajectories run one batch at a time to
-    bound peak memory; figures and tables are then built from the combined
-    results.
+    Ingestion and cleaning run once on the full dataset. Feature engineering
+    and microstructure analysis run one batch at a time to bound peak memory;
+    figures and tables are then built from the combined results.
     """
 
     def __init__(
@@ -193,7 +150,6 @@ class BatchedResearchPipeline:
             If set, process only the first ``max_contracts`` cleaned contracts.
         """
         self.config = config or get_config()
-        self.categories = categories
         self.output_dir = output_dir or Path(self.config.output.base_path)
         self.batch_size = batch_size
         self.max_contracts = max_contracts
@@ -203,229 +159,149 @@ class BatchedResearchPipeline:
         self.cleaning_stage = CleaningStage(self.config)
         self.feature_stage = FeatureStage(self.config)
         self.microstructure_stage = MicrostructureStage(self.config)
-        self.event_trajectory_stage = EventTrajectoryStage(self.config)
         self.visualization_stage = VisualizationStage(self.config, self.output_dir / "figures")
 
         self.results: dict[str, Any] = {}
 
-    def run(
-        self,
-        save_figures: bool = True,
-        export_tables: bool = True,
-    ) -> dict[str, Any]:
+    def run(self, save_figures: bool = True) -> dict[str, Any]:
         """
         Run every stage and return the results.
 
         Parameters
         ----------
         save_figures : bool
-            Generate and save figures.
-        export_tables : bool
-            Write the summary tables to ``tables/``.
+            Generate and save the diagnostic figures.
 
         Returns
         -------
         dict[str, Any]
             ``self.results``, with keys ``cleaning_stats``, ``dataset``,
-            ``contract_summary``, ``microstructure_summary``,
-            ``event_trajectories`` (first batch only), and ``figures`` and
-            ``exports`` when those steps run.
+            ``contract_summary``, ``microstructure_summary`` and ``tables``,
+            and ``figures`` when figures are saved.
         """
-        self.logger.info("Starting batched pipeline")
-
         start_time = datetime.now()
         tables_dir = self.output_dir / "tables"
         tables_dir.mkdir(parents=True, exist_ok=True)
 
         self.logger.info("[INGESTION] Starting")
         dataset = self.ingestion_stage.run()
-        self.logger.info(f"[INGESTION] Complete: {len(dataset)} contracts")
 
         self.logger.info("[CLEANING] Starting")
         cleaned_dataset, cleaning_stats = self.cleaning_stage.run(dataset)
         self.results["cleaning_stats"] = cleaning_stats
-        self.logger.info(f"[CLEANING] Complete: {len(cleaned_dataset)} contracts")
 
         del dataset
         gc.collect()
 
         contract_ids = list(cleaned_dataset.contracts.keys())
-
         if self.max_contracts is not None:
             contract_ids = contract_ids[: self.max_contracts]
             self.logger.info(f"Limited to {len(contract_ids)} contracts (--max-contracts)")
 
-        n_contracts = len(contract_ids)
         batches = [
-            contract_ids[i : i + self.batch_size] for i in range(0, n_contracts, self.batch_size)
+            contract_ids[i : i + self.batch_size]
+            for i in range(0, len(contract_ids), self.batch_size)
         ]
         n_batches = len(batches)
-
         self.logger.info(
-            f"Processing {n_contracts} contracts in {n_batches} batches (size={self.batch_size})"
+            f"Processing {len(contract_ids)} contracts in {n_batches} batches "
+            f"(size={self.batch_size})"
         )
 
-        all_microstructure_summaries = []
-        all_trajectory_results = []
+        microstructure_summaries = []
         contract_rows = []
-        exporter = MetricsExporter(self.config)
+        exporter = MetricsExporter()
         processed_dataset = MarketDataset(metadata=cleaned_dataset.metadata.copy())
 
-        for batch_idx, batch_contract_ids in enumerate(batches):
-            batch_num = batch_idx + 1
+        for batch_num, batch_contract_ids in enumerate(batches, start=1):
             self.logger.info(
                 f"[BATCH {batch_num}/{n_batches}] Processing {len(batch_contract_ids)} contracts"
             )
 
             batch_dataset = MarketDataset(metadata=cleaned_dataset.metadata.copy())
             for contract_id in batch_contract_ids:
-                if contract_id in cleaned_dataset.contracts:
-                    batch_dataset.add(cleaned_dataset.contracts[contract_id])
+                batch_dataset.add(cleaned_dataset.contracts[contract_id])
 
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Feature engineering")
             featured_batch = self.feature_stage.run(batch_dataset)
-
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Microstructure analysis")
-            _, micro_summary = self.microstructure_stage.run(featured_batch)
-            all_microstructure_summaries.append(micro_summary)
-
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Event trajectory analysis")
-            traj_results = self.event_trajectory_stage.run(featured_batch)
-            all_trajectory_results.append(traj_results)
-
+            microstructure_summaries.append(self.microstructure_stage.run(featured_batch))
             contract_rows.extend(exporter.contract_row(c) for c in featured_batch)
 
             for contract in featured_batch:
                 processed_dataset.add(contract)
 
-            del batch_dataset
-            del featured_batch
+            del batch_dataset, featured_batch
             gc.collect()
-
-            self.logger.info(f"[BATCH {batch_num}/{n_batches}] Complete")
 
         self.results["dataset"] = processed_dataset
         self.results["contract_summary"] = pd.DataFrame(contract_rows)
-
-        if all_microstructure_summaries:
+        if microstructure_summaries:
             self.results["microstructure_summary"] = pd.concat(
-                all_microstructure_summaries, ignore_index=True
+                microstructure_summaries, ignore_index=True
             )
-
-        if all_trajectory_results:
-            self.results["event_trajectories"] = all_trajectory_results[0]
 
         del cleaned_dataset
         gc.collect()
 
         if save_figures:
             self.logger.info("[VISUALIZATION] Starting")
-            figure_paths = self.visualization_stage.run(processed_dataset)
-            self.results["figures"] = figure_paths
-            self.logger.info(f"[VISUALIZATION] Complete: {len(figure_paths)} figures")
+            self.results["figures"] = self.visualization_stage.run(processed_dataset)
 
-        if export_tables:
-            self.logger.info("[EXPORT] Writing tables")
-            self._finalize_exports(tables_dir)
+        self.logger.info("[EXPORT] Writing tables")
+        self.results["tables"] = self._write_tables(tables_dir)
 
         elapsed = datetime.now() - start_time
-        self.logger.info(f"Batched pipeline completed in {elapsed.total_seconds():.2f}s")
-
-        self._print_summary()
+        self.logger.info(
+            f"Processed {len(processed_dataset)} contracts and wrote "
+            f"{len(self.results['tables'])} tables to {tables_dir} in "
+            f"{elapsed.total_seconds():.0f}s"
+        )
 
         return self.results
 
-    def _finalize_exports(self, tables_dir: Path) -> None:
-        """Write the summary tables to ``tables_dir`` as CSV and record their paths."""
-
-        exporter = MetricsExporter(self.config)
-        dataset = self.results.get("dataset")
+    def _write_tables(self, tables_dir: Path) -> list[Path]:
+        """Write the summary tables to ``tables_dir`` as CSV and return their paths."""
+        exporter = MetricsExporter()
+        dataset = self.results["dataset"]
         n_bins = self.config.time_binning.n_bins
+        paths = []
+
+        def path(name: str) -> Path:
+            paths.append(tables_dir / name)
+            return paths[-1]
 
         contract_summary = self.results["contract_summary"]
-        contract_summary.to_csv(tables_dir / "contract_summary_extended.csv", index=False)
-        exporter.category_summary(contract_summary, tables_dir / "category_summary_extended.csv")
+        contract_summary.to_csv(path("contract_summary_extended.csv"), index=False)
+        exporter.category_summary(contract_summary, path("category_summary_extended.csv"))
 
-        if dataset:
+        if len(dataset):
             exporter.export_lifecycle_binned(
-                dataset, tables_dir / "lifecycle_binned_metrics.csv", n_bins=n_bins
+                dataset, path("lifecycle_binned_metrics.csv"), n_bins=n_bins
             )
             exporter.export_lifecycle_states(
-                dataset, tables_dir / "lifecycle_state_counts.csv", n_bins=n_bins
+                dataset, path("lifecycle_state_counts.csv"), n_bins=n_bins
             )
-            exporter.export_regime_transitions(dataset, tables_dir / "regime_transitions.csv")
+            exporter.export_regime_transitions(dataset, path("regime_transitions.csv"))
 
         if "microstructure_summary" in self.results:
-            micro_path = tables_dir / "microstructure_summary.csv"
-            self.results["microstructure_summary"].to_csv(micro_path, index=False)
+            self.results["microstructure_summary"].to_csv(
+                path("microstructure_summary.csv"), index=False
+            )
 
-        if "cleaning_stats" in self.results:
-            stats_records = []
-            for contract_id, stats in self.results["cleaning_stats"].items():
-                stats_records.append(
-                    {
-                        "contract_id": contract_id,
-                        "original_rows": stats.original_rows,
-                        "final_rows": stats.final_rows,
-                        "rows_removed": stats.rows_removed,
-                        "removal_pct": stats.removal_pct,
-                        "nulls_imputed": stats.nulls_imputed,
-                        "outliers_winsorized": stats.outliers_winsorized,
-                    }
-                )
-            if stats_records:
-                stats_path = tables_dir / "cleaning_stats.csv"
-                pd.DataFrame(stats_records).to_csv(stats_path, index=False)
+        stats_records = [
+            {
+                "contract_id": contract_id,
+                "original_rows": stats.original_rows,
+                "final_rows": stats.final_rows,
+                "rows_removed": stats.rows_removed,
+                "removal_pct": stats.removal_pct,
+                "nulls_imputed": stats.nulls_imputed,
+            }
+            for contract_id, stats in self.results["cleaning_stats"].items()
+        ]
+        if stats_records:
+            pd.DataFrame(stats_records).to_csv(path("cleaning_stats.csv"), index=False)
 
-        self.results["exports"] = {
-            "contract_summary": tables_dir / "contract_summary_extended.csv",
-            "category_summary": tables_dir / "category_summary_extended.csv",
-            "lifecycle_binned": tables_dir / "lifecycle_binned_metrics.csv",
-            "lifecycle_states": tables_dir / "lifecycle_state_counts.csv",
-            "regime_transitions": tables_dir / "regime_transitions.csv",
-            "microstructure_summary": tables_dir / "microstructure_summary.csv",
-            "cleaning_stats": tables_dir / "cleaning_stats.csv",
-        }
-
-    def _print_summary(self) -> None:
-        """Print a summary of the run to stdout."""
-        print("\n" + "=" * 60)
-        print("BATCHED PIPELINE SUMMARY")
-        print("=" * 60 + "\n")
-
-        if "dataset" in self.results:
-            dataset = self.results["dataset"]
-            print(f"Contracts Processed: {len(dataset)}")
-            print(f"Batch Size: {self.batch_size}")
-            print(f"Categories: {', '.join(dataset.categories)}")
-
-            for category in dataset.categories:
-                cat_count = len(dataset.filter_by_category(category))
-                print(f"  - {category}: {cat_count} contracts")
-
-        if "microstructure_summary" in self.results:
-            micro = self.results["microstructure_summary"]
-            print("\nMicrostructure Metrics:")
-            print(f"  - Avg Spread: {micro['avg_spread'].mean():.4f}")
-            print(f"  - Avg Volume: {micro['avg_volume'].mean():.2f}")
-            if "surge_count" in micro.columns:
-                print(f"  - Total Surge Events: {micro['surge_count'].sum():.0f}")
-
-        if "event_trajectories" in self.results:
-            traj = self.results["event_trajectories"]
-            print("\nEvent Trajectories:")
-            print(f"  - Metrics Analyzed: {len(traj.get('trajectories', {}))}")
-            print(f"  - Signature Curves: {len(traj.get('signatures', {}))}")
-
-        if "figures" in self.results:
-            print(f"\nFigures Generated: {len(self.results['figures'])}")
-
-        if "exports" in self.results:
-            print(f"\nTables Exported: {len(self.results['exports'])}")
-            for name, path in self.results["exports"].items():
-                print(f"  - {name}: {path}")
-
-        print("\n" + "=" * 60 + "\n")
+        return paths
 
 
 def create_argument_parser() -> argparse.ArgumentParser:
@@ -435,97 +311,64 @@ def create_argument_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-    python ELTR.py --full-analysis
+    python ELTR.py
     python ELTR.py --categories Sports,Politics --output-dir results
     python ELTR.py --event-type economics --no-figures
         """,
     )
-
     parser.add_argument(
         "--config",
         type=str,
         default=None,
         help="Path to a configuration YAML file (default: config/default.yaml)",
     )
-
     parser.add_argument(
         "--categories",
         type=str,
         default=None,
         help="Comma-separated categories to analyze (default: the categories in the config)",
     )
-
     parser.add_argument(
         "--event-type",
         type=str,
         default=None,
         help="Single category to analyze, case-insensitive; ignored if --categories is given",
     )
-
     parser.add_argument(
         "--output-dir",
         type=str,
         default="output",
         help="Directory for figures/ and tables/ (default: output)",
     )
-
-    parser.add_argument(
-        "--save-figures",
-        action="store_true",
-        default=True,
-        help="No effect; figures are saved unless --no-figures is given",
-    )
-
     parser.add_argument(
         "--no-figures",
         action="store_true",
-        default=False,
-        help="Skip figure generation",
+        help="Skip the diagnostic figures",
     )
-
-    parser.add_argument(
-        "--export-tables",
-        action="store_true",
-        default=True,
-        help="No effect; summary tables are always exported",
-    )
-
-    parser.add_argument(
-        "--full-analysis",
-        action="store_true",
-        default=False,
-        help="No effect; every stage runs by default",
-    )
-
     parser.add_argument(
         "--min-observations",
         type=int,
         default=None,
         help="Minimum observations per contract (default: cleaning.min_observations in the config)",
     )
-
     parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
-        default=False,
         help="Log at DEBUG level",
     )
-
     parser.add_argument(
         "--max-contracts",
         type=int,
         default=None,
         help="Process only the first N cleaned contracts",
     )
-
     parser.add_argument(
         "--batch-size",
         type=int,
         default=30,
         help="Number of contracts per batch (default: 30)",
     )
-
     return parser
 
 
@@ -536,41 +379,28 @@ def main() -> int:
     Returns
     -------
     int
-        0 if at least one contract was processed, otherwise 1. Exceptions are
-        logged and re-raised.
+        0 if at least one contract was processed, otherwise 1.
     """
-    parser = create_argument_parser()
-    args = parser.parse_args()
+    args = create_argument_parser().parse_args()
 
-    if args.config:
-        config = load_config(args.config)
-    else:
-        config = load_config()
-
+    config = load_config(args.config)
     if args.verbose:
         config.logging.level = "DEBUG"
-
-    if args.min_observations:
+    if args.min_observations is not None:
         config.cleaning.min_observations = args.min_observations
+    set_config(config)
 
     setup_logging(config)
     logger = get_logger("main")
 
     categories = None
     if args.categories:
-        categories = [c.strip() for c in args.categories.split(",")]
+        categories = [c.strip().title() for c in args.categories.split(",")]
     elif args.event_type:
-        categories = [args.event_type.capitalize()]
+        categories = [args.event_type.strip().title()]
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    save_figures = args.save_figures and not args.no_figures
-
-    logger.info("Initializing batched pipeline")
-    logger.info(f"Batch size: {args.batch_size}")
-    if args.max_contracts:
-        logger.info(f"Max contracts: {args.max_contracts}")
 
     pipeline = BatchedResearchPipeline(
         config=config,
@@ -581,21 +411,15 @@ def main() -> int:
     )
 
     try:
-        results = pipeline.run(
-            save_figures=save_figures,
-            export_tables=args.export_tables,
-        )
-
-        if "dataset" in results and len(results["dataset"]) > 0:
-            logger.info("Pipeline completed successfully")
-            return 0
-        else:
-            logger.warning("Pipeline completed but no data was processed")
-            return 1
-
-    except Exception as e:
-        logger.error(f"Pipeline failed: {e}")
+        results = pipeline.run(save_figures=not args.no_figures)
+    except Exception:
+        logger.exception("Pipeline failed")
         raise
+
+    if len(results["dataset"]) == 0:
+        logger.warning("No contracts were processed")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

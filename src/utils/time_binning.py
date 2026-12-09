@@ -12,7 +12,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from src.utils.config import ELTRConfig, get_config
 from src.utils.logging import get_logger
 
 logger = get_logger("time_binning")
@@ -26,7 +25,6 @@ def compute_lifecycle_features(
     df: pd.DataFrame,
     listing_time: pd.Timestamp | None = None,
     settlement_time: pd.Timestamp | None = None,
-    event_time: pd.Timestamp | None = None,
     exclude_post_resolution: bool = True,
 ) -> pd.DataFrame:
     """
@@ -39,9 +37,7 @@ def compute_lifecycle_features(
     listing_time : pd.Timestamp, optional
         t_list; defaults to the first timestamp.
     settlement_time : pd.Timestamp, optional
-        t_res; defaults to ``event_time`` if given, else the last timestamp.
-    event_time : pd.Timestamp, optional
-        Used as t_res when ``settlement_time`` is None.
+        t_res; defaults to the last timestamp.
     exclude_post_resolution : bool, default True
         Drop rows after t_res (tts_hours < 0). With the default t_res, the
         last timestamp, no row is dropped.
@@ -63,10 +59,7 @@ def compute_lifecycle_features(
         listing_time = df.index.min()
 
     if settlement_time is None:
-        if event_time is not None:
-            settlement_time = event_time
-        else:
-            settlement_time = df.index.max()
+        settlement_time = df.index.max()
 
     # Naive timestamps are taken to be in the index's time zone.
     if listing_time.tzinfo is None and df.index.tzinfo is not None:
@@ -159,240 +152,6 @@ def make_lifecycle_bins(
         return bins.astype(int)
 
 
-def make_lifecycle_bins_df(
-    df: pd.DataFrame,
-    n_bins: int = 50,
-    lifecycle_col: str = "lifecycle_ratio",
-    nonlinear: bool = False,
-) -> pd.DataFrame:
-    """
-    Add lifecycle_bin and lifecycle_bin_center columns.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Frame containing ``lifecycle_col``; not modified.
-    n_bins : int, default 50
-        Number of equal-width bins on [0, 1]; ignored if ``nonlinear``.
-    lifecycle_col : str, default "lifecycle_ratio"
-        Column holding ℓ_t.
-    nonlinear : bool, default False
-        Use the five bins of NONLINEAR_BIN_EDGES instead.
-
-    Returns
-    -------
-    pd.DataFrame
-        Copy of ``df`` with the bin index from make_lifecycle_bins and the
-        bin's midpoint on the ℓ axis.
-
-    Raises
-    ------
-    ValueError
-        If ``lifecycle_col`` is missing.
-    """
-    df = df.copy()
-    df["lifecycle_bin"] = make_lifecycle_bins(df, n_bins, lifecycle_col, nonlinear)
-
-    if nonlinear:
-        edges = np.array(NONLINEAR_BIN_EDGES)
-        centers = (edges[:-1] + edges[1:]) / 2
-        df["lifecycle_bin_center"] = df["lifecycle_bin"].map(
-            {i: centers[i] for i in range(len(NONLINEAR_BIN_LABELS))}
-        )
-    else:
-        df["lifecycle_bin_center"] = df["lifecycle_bin"] / n_bins + 0.5 / n_bins
-
-    return df
-
-
-def make_tts_bins(
-    df: pd.DataFrame,
-    bin_hours: float = 1.0,
-    max_hours: float = 48.0,
-    tts_col: str = "tts_hours",
-) -> pd.DataFrame:
-    """
-    Add time-to-settlement bins.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Frame containing ``tts_col``; not modified.
-    bin_hours : float, default 1.0
-        Bin width in hours.
-    max_hours : float, default 48.0
-        Hours before settlement covered by the bins, a multiple of
-        ``bin_hours``. Earlier observations are clipped into the last bin
-        rather than dropped.
-    tts_col : str, default "tts_hours"
-        Column holding hours to settlement.
-
-    Returns
-    -------
-    pd.DataFrame
-        Copy of ``df`` with tts_bin (index from 0 at settlement) and
-        tts_bin_hours (bin midpoint in hours before settlement).
-
-    Raises
-    ------
-    ValueError
-        If ``tts_col`` is missing.
-    """
-    df = df.copy()
-
-    if tts_col not in df.columns:
-        raise ValueError(f"Column {tts_col} not found")
-
-    n_bins = int(max_hours / bin_hours)
-    bin_edges = np.linspace(0, max_hours, n_bins + 1)
-
-    tts_clipped = df[tts_col].clip(0, max_hours)
-    df["tts_bin"] = pd.cut(
-        tts_clipped,
-        bins=bin_edges,
-        labels=range(n_bins),
-        include_lowest=True,
-    )
-    df["tts_bin"] = df["tts_bin"].astype(int)
-    df["tts_bin_hours"] = df["tts_bin"] * bin_hours + bin_hours / 2
-
-    return df
-
-
-def make_event_aligned_bins(
-    df: pd.DataFrame,
-    event_time: pd.Timestamp,
-    bin_minutes: float = 5.0,
-    hours_pre: float = 24.0,
-    hours_post: float = 4.0,
-) -> pd.DataFrame:
-    """
-    Add bins of time relative to an event.
-
-    Observations outside the window from ``hours_pre`` before to
-    ``hours_post`` after the event are clipped into the edge bins rather
-    than dropped.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Frame with a DatetimeIndex; not modified.
-    event_time : pd.Timestamp
-        Alignment time; a naive timestamp is taken to be in the index's
-        time zone.
-    bin_minutes : float, default 5.0
-        Bin width in minutes.
-    hours_pre : float, default 24.0
-        Hours before the event covered by the bins.
-    hours_post : float, default 4.0
-        Hours after the event covered by the bins.
-
-    Returns
-    -------
-    pd.DataFrame
-        Copy of ``df`` with minutes_to_event (negative after the event),
-        event_bin (index from 0 at the end of the window) and
-        event_bin_minutes (bin midpoint in minutes to the event).
-    """
-    df = df.copy()
-
-    if event_time.tzinfo is None and df.index.tzinfo is not None:
-        event_time = event_time.tz_localize(df.index.tzinfo)
-
-    df["minutes_to_event"] = (event_time - df.index).total_seconds() / 60
-
-    total_minutes = (hours_pre + hours_post) * 60
-    n_bins = int(total_minutes / bin_minutes)
-
-    minutes_from_start = df["minutes_to_event"] + hours_post * 60
-    minutes_clipped = minutes_from_start.clip(0, total_minutes)
-
-    bin_edges = np.linspace(0, total_minutes, n_bins + 1)
-    df["event_bin"] = pd.cut(
-        minutes_clipped,
-        bins=bin_edges,
-        labels=range(n_bins),
-        include_lowest=True,
-    )
-    df["event_bin"] = df["event_bin"].astype(int)
-
-    df["event_bin_minutes"] = -hours_post * 60 + df["event_bin"] * bin_minutes + bin_minutes / 2
-
-    return df
-
-
-def make_time_bins(
-    df: pd.DataFrame,
-    mode: str = "lifecycle",
-    n_bins: int = 50,
-    event_time: pd.Timestamp | None = None,
-    config: ELTRConfig | None = None,
-    nonlinear: bool = False,
-) -> pd.DataFrame:
-    """
-    Add time bins in one of three modes.
-
-    Lifecycle features are computed first if ``df`` has no lifecycle_ratio
-    column.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Frame with a DatetimeIndex; not modified.
-    mode : {"lifecycle", "tts_hours", "event_aligned"}, default "lifecycle"
-        make_lifecycle_bins_df; make_tts_bins with 1-hour bins over
-        ``config.time_binning.event_window_hours_pre``; or
-        make_event_aligned_bins with the configured pre- and post-event
-        windows.
-    n_bins : int, default 50
-        Number of lifecycle bins ("lifecycle" mode only).
-    event_time : pd.Timestamp, optional
-        Settlement time for the lifecycle features, and the alignment time
-        in "event_aligned" mode, where it defaults to the last timestamp.
-    config : ELTRConfig, optional
-        Source of the window lengths; defaults to get_config().
-    nonlinear : bool, default False
-        Use NONLINEAR_BIN_EDGES ("lifecycle" mode only).
-
-    Returns
-    -------
-    pd.DataFrame
-
-    Raises
-    ------
-    ValueError
-        If ``mode`` is not recognized.
-    """
-    if config is None:
-        config = get_config()
-
-    if "lifecycle_ratio" not in df.columns:
-        df = compute_lifecycle_features(df, event_time=event_time)
-
-    if mode == "lifecycle":
-        return make_lifecycle_bins_df(df, n_bins=n_bins, nonlinear=nonlinear)
-
-    elif mode == "tts_hours":
-        return make_tts_bins(
-            df,
-            bin_hours=1.0,
-            max_hours=config.time_binning.event_window_hours_pre,
-        )
-
-    elif mode == "event_aligned":
-        if event_time is None:
-            event_time = df.index.max()
-        return make_event_aligned_bins(
-            df,
-            event_time=event_time,
-            hours_pre=config.time_binning.event_window_hours_pre,
-            hours_post=config.time_binning.event_window_hours_post,
-        )
-
-    else:
-        raise ValueError(f"Unknown binning mode: {mode}")
-
-
 def aggregate_by_bins(
     df: pd.DataFrame,
     bin_col: str,
@@ -432,77 +191,6 @@ def aggregate_by_bins(
     result.columns = ["_".join(col).strip() for col in result.columns.values]
 
     return result
-
-
-def compute_binned_trajectory(
-    df: pd.DataFrame,
-    value_col: str,
-    mode: str = "lifecycle",
-    n_bins: int = 50,
-    percentiles: list[float] | None = None,
-    smooth_window: int = 3,
-) -> pd.DataFrame:
-    """
-    Return percentiles of a column within each time bin.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Frame with a DatetimeIndex.
-    value_col : str
-        Column to summarize.
-    mode : {"lifecycle", "tts_hours", "event_aligned"}, default "lifecycle"
-        Binning mode passed to make_time_bins.
-    n_bins : int, default 50
-        Number of lifecycle bins ("lifecycle" mode only).
-    percentiles : list of float, optional
-        Percentiles (0 to 100); defaults to [10, 25, 50, 75, 90].
-    smooth_window : int, default 3
-        Width of the centered rolling median applied across bins to each
-        percentile column; 1 disables smoothing.
-
-    Returns
-    -------
-    pd.DataFrame
-        One row per bin: the bin index, ``p<q>`` per percentile (q
-        truncated to an integer), count of non-null values and the bin
-        midpoint.
-    """
-    if percentiles is None:
-        percentiles = [10, 25, 50, 75, 90]
-
-    df = make_time_bins(df, mode=mode, n_bins=n_bins)
-
-    if mode == "lifecycle":
-        bin_col = "lifecycle_bin"
-        center_col = "lifecycle_bin_center"
-    elif mode == "tts_hours":
-        bin_col = "tts_bin"
-        center_col = "tts_bin_hours"
-    else:
-        bin_col = "event_bin"
-        center_col = "event_bin_minutes"
-
-    def compute_percentiles(group):
-        valid = group[value_col].dropna()
-        if len(valid) == 0:
-            return pd.Series({f"p{int(p)}": np.nan for p in percentiles})
-        return pd.Series({f"p{int(p)}": valid.quantile(p / 100) for p in percentiles})
-
-    result = df.groupby(bin_col).apply(compute_percentiles, include_groups=False)
-    result["count"] = df.groupby(bin_col)[value_col].count()
-
-    centers = df.groupby(bin_col)[center_col].first()
-    result = result.join(centers)
-
-    if smooth_window > 1:
-        for col in result.columns:
-            if col.startswith("p") and col != "count":
-                result[col] = (
-                    result[col].rolling(window=smooth_window, min_periods=1, center=True).median()
-                )
-
-    return result.reset_index()
 
 
 def resample_to_1min(

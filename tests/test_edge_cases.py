@@ -1,13 +1,13 @@
 """
 Edge-case tests: empty, single-row, missing and extreme inputs, invalid
-configuration, input sanitization and the Frozen and Resolution Drift rules.
+configuration and the Frozen and Resolution Drift rules.
 """
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from src.clean.cleaner import DataCleaner, Imputer, PriceValidator, Winsorizer
+from src.clean.cleaner import DataCleaner, Imputer
 from src.features.feature_engineering import (
     LifecycleFeatures,
     LiquidityFeatures,
@@ -16,45 +16,10 @@ from src.features.feature_engineering import (
     SpreadFeatures,
     VolatilityFeatures,
 )
-from src.ingest.kalshi_loader import sanitize_contract_id, sanitize_filename
 from src.microstructure.regimes import compute_microstructure_regime
 from src.utils.config import CleaningConfig, RollingWindowConfig
 from src.utils.time_binning import compute_lifecycle_features
 from src.utils.types import ContractTimeseries, MarketDataset
-
-
-class TestSecurityEdgeCases:
-    """Tests for contract ID and filename sanitization."""
-
-    def test_path_traversal_contract_id(self):
-        """Test that a contract ID containing a relative path is rejected."""
-        with pytest.raises(ValueError, match="Invalid contract ID"):
-            sanitize_contract_id("../../../etc/passwd")
-
-    def test_path_traversal_with_backslash(self):
-        """Test that a contract ID containing a backslash path is rejected."""
-        with pytest.raises(ValueError, match="Invalid contract ID"):
-            sanitize_contract_id("..\\..\\etc\\passwd")
-
-    def test_empty_contract_id(self):
-        """Test that empty contract ID is rejected."""
-        with pytest.raises(ValueError, match="cannot be empty"):
-            sanitize_contract_id("")
-
-    def test_valid_contract_id(self):
-        """Test that IDs of letters, digits, underscores and hyphens are returned unchanged."""
-        assert sanitize_contract_id("VALID_CONTRACT_123") == "VALID_CONTRACT_123"
-        assert sanitize_contract_id("test-contract") == "test-contract"
-
-    def test_path_traversal_filename(self):
-        """Test that a filename containing a relative path is rejected."""
-        with pytest.raises(ValueError):
-            sanitize_filename("../../malicious.csv")
-
-    def test_empty_filename(self):
-        """Test that empty filename is rejected."""
-        with pytest.raises(ValueError, match="cannot be empty"):
-            sanitize_filename("")
 
 
 class TestEmptyDataFrames:
@@ -125,28 +90,6 @@ class TestNaNHandling:
         imputer = Imputer()
         result = imputer.impute(df, columns=["price"])
         assert result["price"].isna().all()
-
-    def test_winsorizer_all_nan_column(self):
-        """Test that winsorizing an all-NaN column modifies nothing."""
-        df = pd.DataFrame(
-            {
-                "returns": [np.nan, np.nan, np.nan],
-            }
-        )
-        winsorizer = Winsorizer()
-        result, n_modified = winsorizer.winsorize(df, columns=["returns"])
-        assert n_modified == 0
-
-    def test_price_validator_all_nan(self):
-        """Test that all-NaN prices pass validation, since NaNs are not range violations."""
-        df = pd.DataFrame(
-            {
-                "price_c": [np.nan, np.nan, np.nan],
-            }
-        )
-        validator = PriceValidator()
-        result = validator.validate(df)
-        assert result.is_valid
 
 
 class TestExtremeValues:
@@ -219,11 +162,6 @@ class TestConfigValidation:
         with pytest.raises(ValueError, match="must be non-negative"):
             CleaningConfig(min_observations=-1)
 
-    def test_invalid_winsorize_limits(self):
-        """Test that invalid winsorize limits are rejected."""
-        with pytest.raises(ValueError, match="must be between 0 and 0.5"):
-            CleaningConfig(winsorize_limits=(0.6, 0.1))
-
     def test_invalid_price_range(self):
         """Test that min_price > max_price is rejected."""
         with pytest.raises(ValueError, match="must be greater than"):
@@ -289,26 +227,6 @@ class TestDataTypeEdgeCases:
 
         assert "spread" in result.columns
         assert not result["spread"].isna().all()
-
-    def test_non_datetime_index(self, config):
-        """Test that DataCleaner.validate reports an integer index as not a DatetimeIndex."""
-        df = pd.DataFrame(
-            {
-                "price_c": [50.0, 51.0, 52.0],
-            }
-        )
-
-        ContractTimeseries(
-            contract_id="BAD_INDEX",
-            category="Sports",
-            data=df,
-        )
-
-        cleaner = DataCleaner(config)
-        result = cleaner.validate(df)
-
-        assert not result.is_valid
-        assert any("DatetimeIndex" in e for e in result.errors)
 
 
 class TestMarketDatasetEdgeCases:

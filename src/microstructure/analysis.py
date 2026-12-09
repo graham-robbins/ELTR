@@ -60,7 +60,6 @@ class MicrostructureMetrics:
     avg_spread_pct: float
     avg_volume: float
     volatility: float
-    liquidity_score: float
     depth_resilience: float
     surge_count: int
     metrics: dict[str, float] = field(default_factory=dict)
@@ -116,8 +115,6 @@ class MicrostructureAnalyzer:
         depth_resilience = compute_depth_resilience(df)
         avg_resilience = depth_resilience.mean() if not depth_resilience.empty else np.nan
 
-        liquidity_score = self._compute_liquidity_score(df)
-
         metrics = {
             **spread_stats,
             **spread_collapse,
@@ -133,7 +130,6 @@ class MicrostructureAnalyzer:
             avg_spread_pct=avg_spread_pct,
             avg_volume=avg_volume,
             volatility=volatility,
-            liquidity_score=liquidity_score,
             depth_resilience=avg_resilience,
             surge_count=len(volume_surges) + len(volatility_surges),
             metrics=metrics,
@@ -239,24 +235,6 @@ class MicrostructureAnalyzer:
 
         return pd.DataFrame(records)
 
-    def _compute_liquidity_score(self, df: pd.DataFrame) -> float:
-        """Return the mean of the within-contract z-scores of volume and of 1 / spread."""
-        components = []
-
-        if "volume" in df.columns:
-            vol_zscore = (df["volume"] - df["volume"].mean()) / df["volume"].std()
-            components.append(vol_zscore.mean())
-
-        if "spread" in df.columns:
-            spread_inv = 1 / df["spread"].replace(0, np.nan)
-            spread_zscore = (spread_inv - spread_inv.mean()) / spread_inv.std()
-            components.append(spread_zscore.mean())
-
-        if not components:
-            return np.nan
-
-        return np.mean(components)
-
     def _metrics_to_dataframe(self, metrics: list[MicrostructureMetrics]) -> pd.DataFrame:
         """Convert metrics list to DataFrame."""
         records = []
@@ -268,7 +246,6 @@ class MicrostructureAnalyzer:
                 "avg_spread_pct": m.avg_spread_pct,
                 "avg_volume": m.avg_volume,
                 "volatility": m.volatility,
-                "liquidity_score": m.liquidity_score,
                 "depth_resilience": m.depth_resilience,
                 "surge_count": m.surge_count,
                 **m.metrics,
@@ -276,11 +253,3 @@ class MicrostructureAnalyzer:
             records.append(record)
 
         return pd.DataFrame(records)
-
-
-def analyze_microstructure(
-    dataset: MarketDataset, config: ELTRConfig | None = None
-) -> tuple[list[MicrostructureMetrics], pd.DataFrame]:
-    """Compute per-contract microstructure metrics with MicrostructureAnalyzer."""
-    analyzer = MicrostructureAnalyzer(config)
-    return analyzer.analyze_dataset(dataset)

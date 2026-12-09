@@ -12,7 +12,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from src.utils.config import ELTRConfig, get_config
 from src.utils.logging import get_logger
 from src.utils.time_binning import make_lifecycle_bins
 from src.utils.types import ContractTimeseries, MarketDataset
@@ -44,17 +43,7 @@ def _column_mean(df: pd.DataFrame, col: str) -> float:
 
 
 class MetricsExporter:
-    """
-    Build the contract, category, lifecycle and transition tables.
-
-    Parameters
-    ----------
-    config : ELTRConfig, optional
-        Pipeline configuration; defaults to get_config().
-    """
-
-    def __init__(self, config: ELTRConfig | None = None):
-        self.config = config or get_config()
+    """Build the contract, category, lifecycle and transition tables."""
 
     def contract_row(self, contract: ContractTimeseries) -> dict:
         """
@@ -116,13 +105,14 @@ class MetricsExporter:
 
         if "lifecycle_ratio" in df.columns:
             phases = ["early", "mid_early", "mid_late", "late"]
+            ratio = df["lifecycle_ratio"]
             for col in LIFECYCLE_METRICS:
                 if col not in df.columns:
                     continue
                 for i, phase in enumerate(phases):
-                    in_phase = (df["lifecycle_ratio"] >= i / 4) & (
-                        df["lifecycle_ratio"] < (i + 1) / 4
-                    )
+                    lower, upper = i / 4, (i + 1) / 4
+                    # Quarters are half-open except the last, which includes ℓ = 1.
+                    in_phase = (ratio >= lower) & ((ratio < upper) | (upper == 1))
                     if in_phase.any():
                         row[f"lifecycle_{col}_{phase}"] = float(df.loc[in_phase, col].median())
 

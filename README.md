@@ -11,7 +11,7 @@ ELTR.py                     Command-line entry point for the analysis pipeline
 config/default.yaml         Pipeline parameters, including the state thresholds
 src/
     ingest/                 Loading and schema validation of the Kalshi CSV files
-    clean/                  Price, spread and timestamp validation, winsorization and imputation
+    clean/                  Imputation of missing quotes and price range checks
     features/               Returns, volatility, liquidity, spread and lifecycle features
     microstructure/
         regimes.py          Six-state classification and priority ordering (Sections 3.2 and 3.3)
@@ -19,7 +19,6 @@ src/
         liquidity.py        Depth and liquidity resilience
         bursts.py           Volume and volatility surge detection
         analysis.py         Per-contract microstructure summary
-        event_alignment.py  Event-aligned trajectory aggregation
     plots/                  Pipeline figures
     utils/                  Configuration, types, logging, normalization, time binning and CSV export
 scripts/
@@ -64,10 +63,10 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 
-python ELTR.py --full-analysis
+python ELTR.py
 ```
 
-The pipeline takes about two minutes and writes tables to `output/tables/`, figures to `output/figures/` and a log to `logs/eltr.log`, replacing the copies committed with the paper. The paper's exhibits are then built from those tables, and the robustness analysis writes its tables to `output/robustness/`:
+The pipeline takes about a minute and writes tables to `output/tables/`, figures to `output/figures/` and a log to `logs/eltr.log`, replacing the copies committed with the paper. The paper's exhibits are then built from those tables, and the robustness analysis writes its tables to `output/robustness/`:
 
 ```bash
 python scripts/make_paper_exhibits.py

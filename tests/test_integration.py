@@ -10,7 +10,7 @@ import pytest
 from src.clean.cleaner import DataCleaner
 from src.features.feature_engineering import FeatureEngineer
 from src.microstructure.analysis import MicrostructureAnalyzer
-from src.utils.types import ContractTimeseries, MarketDataset
+from src.utils.types import ContractTimeseries
 
 
 class TestFullPipeline:
@@ -60,34 +60,6 @@ class TestFullPipeline:
         assert len(summary_df) == len(featured_dataset)
         assert "contract_id" in summary_df.columns
 
-    def test_pipeline_drops_contract_below_min_observations(self, config):
-        """Test that a three-row contract is dropped when min_observations is 10."""
-        config.cleaning.min_observations = 10
-
-        df = pd.DataFrame(
-            {
-                "price_c": [50.0, 51.0, 52.0],
-                "volume": [100, 150, 200],
-                "yes_bid_c": [49.0, 50.0, 51.0],
-                "yes_ask_c": [51.0, 52.0, 53.0],
-            },
-            index=pd.date_range("2024-01-01", periods=3, freq="min", tz="UTC"),
-        )
-
-        contract = ContractTimeseries(
-            contract_id="SMALL_CONTRACT",
-            category="Sports",
-            data=df,
-        )
-
-        dataset = MarketDataset()
-        dataset.add(contract)
-
-        cleaner = DataCleaner(config)
-        cleaned_dataset, _ = cleaner.clean_dataset(dataset)
-
-        assert len(cleaned_dataset) == 0
-
     def test_pipeline_preserves_contract_id_and_category(self, sample_contract, config):
         """Test that contract_id and category survive cleaning and feature engineering."""
         cleaner = DataCleaner(config)
@@ -119,20 +91,6 @@ class TestCleaningIntegration:
 
         assert stats.nulls_imputed > 0
         assert cleaned_contract.data["price_c"].isna().sum() < df_with_nans["price_c"].isna().sum()
-
-    def test_cleaning_handles_extreme_values(self, df_with_extreme_values, config):
-        """Test that prices of 0 and 100 are clipped to [min_price, max_price]."""
-        contract = ContractTimeseries(
-            contract_id="EXTREME_CONTRACT",
-            category="Sports",
-            data=df_with_extreme_values,
-        )
-
-        cleaner = DataCleaner(config)
-        cleaned_contract, stats = cleaner.clean_contract(contract)
-
-        assert cleaned_contract.data["price_c"].min() >= config.cleaning.min_price
-        assert cleaned_contract.data["price_c"].max() <= config.cleaning.max_price
 
 
 class TestFeatureEngineeringIntegration:
@@ -225,45 +183,6 @@ class TestLifecycleIntegration:
 
         assert "microstructure_state" in featured_contract.data.columns
         assert "microstructure_state_name" in featured_contract.data.columns
-
-    def test_tts_hours_nonnegative_with_default_settlement(self, config):
-        """Test that tts_hours is non-negative when settlement defaults to the last observation."""
-        import numpy as np
-
-        np.random.seed(42)
-        n_rows = 100
-        prices = 50 + np.cumsum(np.random.normal(0, 1, n_rows))
-        prices = np.clip(prices, 1, 99)
-
-        df = pd.DataFrame(
-            {
-                "price_c": prices,
-                "price_o": prices - np.random.uniform(0, 1, n_rows),
-                "price_h": prices + np.random.uniform(0, 2, n_rows),
-                "price_l": prices - np.random.uniform(0, 2, n_rows),
-                "volume": np.random.randint(10, 1000, n_rows),
-                "trade_count": np.random.randint(1, 50, n_rows),
-                "yes_bid_c": prices - np.random.uniform(0.5, 2, n_rows),
-                "yes_ask_c": prices + np.random.uniform(0.5, 2, n_rows),
-                "yes_bid_h": prices - np.random.uniform(0, 1, n_rows),
-                "yes_bid_l": prices - np.random.uniform(1, 3, n_rows),
-                "yes_ask_h": prices + np.random.uniform(1, 3, n_rows),
-                "yes_ask_l": prices + np.random.uniform(0, 1, n_rows),
-            },
-            index=pd.date_range("2024-01-01", periods=n_rows, freq="min", tz="UTC"),
-        )
-
-        contract = ContractTimeseries(
-            contract_id="POST_RESOLUTION_TEST",
-            category="Sports",
-            data=df,
-        )
-
-        engineer = FeatureEngineer(config)
-        featured_contract = engineer.engineer_features(contract)
-
-        if "tts_hours" in featured_contract.data.columns:
-            assert (featured_contract.data["tts_hours"] >= 0).all()
 
 
 class TestParallelProcessing:

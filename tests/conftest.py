@@ -124,7 +124,6 @@ def df_with_nans() -> pd.DataFrame:
 @pytest.fixture
 def df_with_extreme_values() -> pd.DataFrame:
     """50 one-minute bars whose first rows hold prices of 0 and 100 and volumes of 0 and 1e6."""
-    np.random.seed(42)
     n_rows = 50
 
     df = pd.DataFrame(

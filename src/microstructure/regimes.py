@@ -63,7 +63,7 @@ def compute_microstructure_regime(
     burst_volatility_k: float = 2.5,
     burst_volume_multiplier: float = 1.5,
     resolution_lifecycle_threshold: float = 0.90,
-    resolution_spread_threshold: float = 0.05,
+    resolution_spread_quantile: float = 0.05,
     resolution_volume_quantile: float = 0.25,
     resolution_volatility_quantile: float = 0.25,
     rolling_window: int = 20,
@@ -89,7 +89,7 @@ def compute_microstructure_regime(
         λ in Eq. 12.
     resolution_lifecycle_threshold : float, default 0.90
         ℓ* in Eq. 13.
-    resolution_spread_threshold : float, default 0.05
+    resolution_spread_quantile : float, default 0.05
         Quantile level for s̃* in Eq. 13. s̃* is the larger of this quantile
         of s̃_t and a fixed floor of 0.05.
     resolution_volume_quantile : float, default 0.25
@@ -162,7 +162,7 @@ def compute_microstructure_regime(
         resolution_mask = df["lifecycle_ratio"] > resolution_lifecycle_threshold
 
         if "spread_pct" in df.columns:
-            spread_threshold = df.loc[traded, "spread_pct"].quantile(resolution_spread_threshold)
+            spread_threshold = df.loc[traded, "spread_pct"].quantile(resolution_spread_quantile)
             resolution_mask &= df["spread_pct"] <= max(spread_threshold, 0.05)
 
         if "volume" in df.columns:
